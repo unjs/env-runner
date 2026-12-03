@@ -1,7 +1,7 @@
 import type { ListenOptions, WorkerHooks } from "../../types.ts";
 
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { BaseEnvRunner } from "../../common/base-runner.ts";
@@ -12,6 +12,12 @@ import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-run
 export type { EnvRunnerData };
 
 let _defaultEntry: string;
+
+// Workers inherit `--input-type`, which Node rejects for a file entry point but
+// not for a dynamic import.
+const _evalEntry = process.execArgv.some(
+  (arg) => arg === "--input-type" || arg.startsWith("--input-type="),
+);
 
 export class NodeWorkerEnvRunner extends BaseEnvRunner {
   #worker?: Worker & { _exitCode?: number };
@@ -80,7 +86,11 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
     const plugins = this._pluginWorkerData("port");
     const port = plugins[PLUGINS_DATA_KEY]?.port;
-    const worker = new Worker(this._workerEntry, {
+    const source = _evalEntry
+      ? `import(${JSON.stringify(pathToFileURL(this._workerEntry).href)})`
+      : this._workerEntry;
+    const worker = new Worker(source, {
+      eval: _evalEntry,
       env: hostEnv(),
       workerData: {
         name: this._name,
