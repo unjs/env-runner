@@ -11,9 +11,11 @@ const script = `(async () => {
   const { NodeWorkerEnvRunner } = await import(${JSON.stringify(runnerUrl)});
   const runner = new NodeWorkerEnvRunner({ name: "input-type", data: { entry: process.env.TEST_ENTRY } });
   try {
-    await runner.waitForReady();
+    await runner.waitForReady(5000);
     const res = await runner.fetch("http://localhost/");
     console.log(await res.text());
+  } catch (error) {
+    console.log(JSON.stringify({ error: error.message }));
   } finally {
     await runner.close();
   }
@@ -54,4 +56,16 @@ describe("NodeWorkerEnvRunner with a parent started with --input-type", () => {
     expect(result.execArgv).toContain("--max-old-space-size=256");
     expect(result.heapSizeLimit).toBeLessThan(1024 * 1024 * 1024);
   });
+
+  it(
+    "closes with a worker startup error under --unhandled-rejections=warn",
+    { timeout: 20_000 },
+    async () => {
+      const result = await runParent(
+        ["--unhandled-rejections=warn", "--input-type=module"],
+        "app-ipc-open-error.mjs",
+      );
+      expect(result.error).toContain("ipc open failed");
+    },
+  );
 });

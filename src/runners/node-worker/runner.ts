@@ -86,8 +86,9 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
     const plugins = this._pluginWorkerData("port");
     const port = plugins[PLUGINS_DATA_KEY]?.port;
+    // Rethrown as an uncaught exception whatever `--unhandled-rejections` is.
     const source = _evalEntry
-      ? `import(${JSON.stringify(pathToFileURL(this._workerEntry).href)})`
+      ? `import(${JSON.stringify(pathToFileURL(this._workerEntry).href)}).catch((error) => queueMicrotask(() => { throw error; }))`
       : this._workerEntry;
     const worker = new Worker(source, {
       eval: _evalEntry,
