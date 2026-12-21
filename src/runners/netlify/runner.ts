@@ -3,6 +3,7 @@ import type { WorkerHooks } from "../../types.ts";
 import { fileURLToPath } from "node:url";
 import { resolveRuntimeDepSpecifier } from "../../common/runtime-deps.ts";
 
+import { requestIP } from "../../common/client-ip.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 import { NodeWorkerEnvRunner } from "../node-worker/runner.ts";
 
@@ -45,6 +46,7 @@ export class NetlifyEnvRunner extends NodeWorkerEnvRunner {
     const clientIp =
       headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       headers.get("x-real-ip") ||
+      requestIP(input) ||
       "127.0.0.1";
 
     if (!headers.has("x-nf-client-connection-ip")) {
@@ -98,7 +100,13 @@ export class NetlifyEnvRunner extends NodeWorkerEnvRunner {
     }
 
     if (input instanceof Request) {
-      return super.fetch(new Request(input, { ...init, headers }));
+      const request = new Request(input, { ...init, headers });
+      // A new request: keep the client IP for the worker's `request.ip`.
+      const ip = requestIP(input);
+      if (ip) {
+        Object.defineProperty(request, "ip", { value: ip });
+      }
+      return super.fetch(request);
     }
     return super.fetch(input, { ...init, headers });
   }

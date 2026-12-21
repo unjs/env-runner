@@ -51,6 +51,7 @@ export { type RunnerName, type LoadRunnerOptions, loadRunner } from "./loader.ts
 export {
   toServerOptions,
   LISTEN_DATA_KEY,
+  CLIENT_IP_DATA_KEY,
   RESERVED_SERVER_OPTIONS,
   RESERVED_RUNTIME_OPTIONS,
   type AppEntry,

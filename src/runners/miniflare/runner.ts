@@ -11,6 +11,7 @@ import { proxyUpgrade } from "httpxy";
 import { BaseEnvRunner } from "../../common/base-runner.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 import { resolveRuntimeDep } from "../../common/runtime-deps.ts";
+import { requestIP } from "../../common/client-ip.ts";
 import {
   queryOf,
   restoreInternalQuery,
@@ -333,6 +334,12 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
             referrer: init?.referrer ?? resolved.referrer,
             referrerPolicy: init?.referrerPolicy ?? resolved.referrerPolicy,
           });
+    // Like Cloudflare, set the client IP (`request.ip`) over a client-sent one;
+    // Miniflare would set its own loopback client otherwise.
+    const ip = requestIP(resolved);
+    if (ip) {
+      request.headers.set("cf-connecting-ip", ip);
+    }
     const res = await this.#miniflare.dispatchFetch(request.url, request);
     // workerd returns a Response from a different realm — convert to a standard Response
     // so that `instanceof Response` checks work in the caller's context.
