@@ -281,14 +281,19 @@ Code that connects to `runner.address` directly gets `403`, unless it sends the 
 
 #### Pre-started worker (`prewarm`)
 
-A dev server that makes a new `NodeWorkerEnvRunner` after each rebuild waits each time for a new thread to start and load srvx, crossws and env-runner, none of which depends on the app. With `prewarm`, a runner that becomes ready starts the worker of the next runner: it loads those and waits. The next `NodeWorkerEnvRunner` (with or without `prewarm`) takes it over and only imports its entry:
+A dev server that makes a new `NodeWorkerEnvRunner` after each rebuild waits each time for a new thread to start and load srvx, crossws and env-runner, none of which depends on the app. So once the process has started a second runner (it reloads), a runner that becomes ready starts the worker of the next one: it loads those and waits. The next `NodeWorkerEnvRunner` takes it over and only imports its entry (about 50 ms less per reload on Node.js 24).
 
 ```ts
-const runner = new NodeWorkerEnvRunner({ name: "app", data: { entry }, prewarm: true });
-// For `EnvServer`: `runnerOptions: { prewarm: true }`
+// Default: from the second runner on, except with `listen`
+new NodeWorkerEnvRunner({ name: "app", data: { entry } });
+// From the first runner on (e.g. to pre-start one before the first build)
+new NodeWorkerEnvRunner({ name: "app", data: { entry }, prewarm: true });
+// Never start one (it still takes one that is waiting)
+new NodeWorkerEnvRunner({ name: "app", data: { entry }, prewarm: false });
+// For `EnvServer`: `runnerOptions: { prewarm: false }`
 ```
 
-- At most one worker waits, shared by all runners of the process. It doesn't keep the process alive, and is replaced only by a `prewarm` runner that becomes ready
+- At most one worker waits, shared by all runners of the process (about 20 MB). It doesn't keep the process alive
 - It gets the runner's data (virtual modules, plugins, `listen`) and `process.env` when it is taken over, not when it started
 - The built-in worker only: a runner with a custom `workerEntry` (and `VercelEnvRunner`/`NetlifyEnvRunner`) always starts its own
 

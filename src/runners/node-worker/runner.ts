@@ -32,6 +32,9 @@ function spawnWorker(workerEntry: string, workerData: unknown, transferList?: an
 
 // One pre-started built-in worker (`prewarm` option), shared by all runners.
 let _spare: RunnerWorker | undefined;
+// Built-in worker runners started in this process: from the second on, the
+// process reloads, and a ready runner starts a spare by default.
+let _started = 0;
 
 function prewarmWorker(workerEntry: string) {
   if (_spare) {
@@ -65,7 +68,7 @@ function takeSpare(): RunnerWorker | undefined {
 
 export class NodeWorkerEnvRunner extends BaseEnvRunner {
   #worker?: RunnerWorker;
-  #prewarm: boolean;
+  #prewarm?: boolean;
 
   constructor(opts: {
     name: string;
@@ -80,6 +83,9 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
      * Once ready, start the worker of the next runner: it loads its
      * dependencies (srvx, crossws, env-runner) ahead of time and only imports
      * the entry when that runner starts. Built-in worker (no `workerEntry`) only.
+     *
+     * Default: once the process has started a second runner (it reloads),
+     * except with `listen`. `true`: from the first runner on. `false`: never.
      */
     prewarm?: boolean;
   }) {
@@ -92,7 +98,7 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
           import.meta.resolve("env-runner/runners/node-worker/worker"),
         )),
     });
-    this.#prewarm = Boolean(opts.prewarm) && this._workerEntry === _defaultEntry;
+    this.#prewarm = opts.prewarm;
     // Resolve factory-valued `data.virtual` sources before spawning, since
     // functions can't be passed via `workerData`. Stays synchronous otherwise.
     this._initWithVirtualData(() => this.#initWorker());
@@ -130,6 +136,10 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
   // #region Private methods
 
+  #shouldPrewarm() {
+    return this.#prewarm ?? (_started > 1 && !this._listen);
+  }
+
   #initWorker() {
     if (!existsSync(this._workerEntry)) {
       this.close(`worker entry not found in "${this._workerEntry}".`);
@@ -145,8 +155,12 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
       ...this._serverWorkerData(),
     };
     const transferList = port ? [port] : undefined;
+    const builtin = this._workerEntry === _defaultEntry;
+    if (builtin) {
+      _started++;
+    }
     // A pre-started worker queues the data until it has loaded its dependencies.
-    const spare = this._workerEntry === _defaultEntry ? takeSpare() : undefined;
+    const spare = builtin ? takeSpare() : undefined;
     spare?.postMessage({ event: "init-data", data, env: hostEnv() }, transferList);
     const worker = spare || spawnWorker(this._workerEntry, data, transferList);
 
@@ -162,7 +176,7 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
     worker.on("message", (message) => {
       this._handleMessage(message);
-      if (message?.address && this.#prewarm) {
+      if (message?.address && builtin && this.#shouldPrewarm()) {
         // After the requests waiting for this runner went out.
         setImmediate(() => prewarmWorker(this._workerEntry));
       }

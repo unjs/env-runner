@@ -24,7 +24,7 @@ async function start(opts: Partial<ConstructorParameters<typeof NodeWorkerEnvRun
   const startedAt = performance.timeOrigin + performance.now();
   const runner = new NodeWorkerEnvRunner({ name: "prewarm", data: { entry: appEntry }, ...opts });
   await runner.waitForReady();
-  if (opts.prewarm) {
+  if (opts.prewarm !== false) {
     await settle();
   }
   const info: AppInfo = await (await runner.fetch("/")).json();
@@ -39,8 +39,33 @@ describe("node-worker prewarm", () => {
     vi.unstubAllEnvs();
     await Promise.all(runners.splice(0).map((runner) => runner.close()));
     // Take any spare left over so the next test starts without one.
-    const { runner } = await start();
+    const { runner } = await start({ prewarm: false });
     await runner.close();
+  });
+
+  // First: counts on this being the first runner of the process.
+  it("starts one by default from the second runner on", async () => {
+    const first = await start();
+    runners.push(first.runner);
+    expect(first.prestarted).toBe(false);
+
+    // The first runner started no spare.
+    const second = await start();
+    runners.push(second.runner);
+    expect(second.prestarted).toBe(false);
+
+    const third = await start();
+    runners.push(third.runner);
+    expect(third.prestarted).toBe(true);
+  });
+
+  it("starts none by default with `listen`", async () => {
+    const listen = await start({ listen: { hostname: "127.0.0.1", port: 0 } });
+    runners.push(listen.runner);
+
+    const next = await start({ prewarm: false });
+    runners.push(next.runner);
+    expect(next.prestarted).toBe(false);
   });
 
   it("starts the next runner on a pre-started worker", async () => {
@@ -52,14 +77,13 @@ describe("node-worker prewarm", () => {
     runners.push(second.runner);
     expect(second.prestarted).toBe(true);
 
-    // Each ready runner starts another one.
-    const third = await start();
+    // `prewarm: false` takes it, but starts no other one.
+    const third = await start({ prewarm: false });
     runners.push(third.runner);
     expect(third.prestarted).toBe(true);
     await settle();
 
-    // Without `prewarm`, none is left for the next runner.
-    const fourth = await start();
+    const fourth = await start({ prewarm: false });
     runners.push(fourth.runner);
     expect(fourth.prestarted).toBe(false);
   });
@@ -72,7 +96,7 @@ describe("node-worker prewarm", () => {
 
     vi.stubEnv("ENV_RUNNER_PREWARM_TEST", "after");
     delete process.env.ENV_RUNNER_PREWARM_REMOVED;
-    const second = await start();
+    const second = await start({ prewarm: false });
     runners.push(second.runner);
     expect(second.prestarted).toBe(true);
     expect(second.info.env).toBe("after");
@@ -84,6 +108,7 @@ describe("node-worker prewarm", () => {
     runners.push(first.runner);
 
     const second = await start({
+      prewarm: false,
       data: { entry: appEntry, virtual: { "virtual:prewarm": "export default 'virtual'" } },
       plugins: [
         {
@@ -113,7 +138,7 @@ describe("node-worker prewarm", () => {
     expect(custom.prestarted).toBe(false);
 
     // Still there for the built-in worker.
-    const second = await start();
+    const second = await start({ prewarm: false });
     runners.push(second.runner);
     expect(second.prestarted).toBe(true);
   });
