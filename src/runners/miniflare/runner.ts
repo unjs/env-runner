@@ -256,6 +256,9 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
   constructor(opts: MiniflareEnvRunnerOptions) {
     super({ ...opts, workerEntry: "" });
+    // The wrapper doesn't check the token (yet): workerd's own calls to the
+    // Worker (service bindings, `ctx.exports`) carry none.
+    this._requireToken = false;
     this.#miniflareModule = opts.miniflare;
     this.#miniflareOptions = opts.miniflareOptions || {};
     this.#transformRequest = opts.transformRequest;

@@ -12,6 +12,7 @@ import type { VirtualModuleUpdates } from "./virtual-loader.ts";
 
 import { closedBeforeReadyError, errorWithCause } from "./common/errors.ts";
 import { createRunnerWSProxyPlugin } from "./common/ws-proxy.ts";
+import { kProxyHeaders, type ProxyHeadersProvider } from "./common/runner-secret.ts";
 
 /** Default `drain` timeout of `RunnerManager.reload()`. */
 const DRAIN_TIMEOUT = 60_000;
@@ -70,6 +71,13 @@ export class RunnerManager implements EnvRunner, AsyncDisposable {
 
   get address() {
     return this._runner?.address;
+  }
+
+  /** The active runner's proxy headers (read with `address`, in the same tick). */
+  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
+    return (this._runner as (EnvRunner & ProxyHeadersProvider) | undefined)?.[kProxyHeaders]?.(
+      clientIp,
+    );
   }
 
   /**

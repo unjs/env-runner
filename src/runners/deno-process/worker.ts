@@ -14,6 +14,7 @@ import {
   type AppEntry,
 } from "../../common/worker-utils.ts";
 import { handleUpdateVirtualModules } from "../../common/virtual-modules.ts";
+import { runnerSecretPlugin, SECRET_DATA_KEY } from "../../common/runner-secret.ts";
 import { receiveProcessData } from "../../common/process-data.ts";
 
 // Deno implements Node's IPC channel when spawned with an "ipc" stdio slot.
@@ -36,7 +37,12 @@ try {
   server = serve({
     ...toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY]),
     fetch: (request) => entry.fetch(request),
-    plugins: [...(entry.plugins || []), ...(entry.websocket ? [wsPlugin(entry.websocket)] : [])],
+    plugins: [
+      ...(entry.plugins || []),
+      ...(entry.websocket ? [wsPlugin(entry.websocket)] : []),
+      // Last, so it refuses requests without the runner's token before the others run.
+      ...(data[SECRET_DATA_KEY] ? [runnerSecretPlugin(data[SECRET_DATA_KEY])] : []),
+    ],
   });
   await server.ready();
 } catch (error: any) {

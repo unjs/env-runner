@@ -41,20 +41,39 @@ describe("VercelEnvRunner", () => {
     expect(await res.text()).toBe("ok");
   });
 
-  it("injects x-vercel-deployment-url header", async () => {
+  it("injects x-vercel-deployment-url header (the request's origin)", async () => {
     runner = new VercelEnvRunner({ name: "test-deploy-url", data: { entry: headersEntry } });
     await runner.waitForReady();
-    const res = await runner.fetch("http://localhost/");
+    const res = await runner.fetch("http://dev.localhost:3000/some/path?q=1");
     const headers = await res.json();
-    expect(headers["x-vercel-deployment-url"]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(headers["x-vercel-deployment-url"]).toBe("http://dev.localhost:3000");
   });
 
   it("injects x-vercel-deployment-url header before runner is ready", async () => {
     runner = new VercelEnvRunner({ name: "test-deploy-url-early", data: { entry: headersEntry } });
     expect(runner.ready).toBe(false);
-    const res = await runner.fetch("http://localhost/");
+    const res = await runner.fetch(new Request("https://app.test/"));
     const headers = await res.json();
-    expect(headers["x-vercel-deployment-url"]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(headers["x-vercel-deployment-url"]).toBe("https://app.test");
+  });
+
+  it("omits x-vercel-deployment-url for a relative input (no known origin)", async () => {
+    runner = new VercelEnvRunner({
+      name: "test-deploy-url-relative",
+      data: { entry: headersEntry },
+    });
+    await runner.waitForReady();
+    const headers = await (await runner.fetch("/")).json();
+    expect(headers["x-vercel-deployment-url"]).toBeUndefined();
+  });
+
+  it("x-vercel-deployment-url is reachable (not the worker, which only answers its runner)", async () => {
+    runner = new VercelEnvRunner({ name: "test-deploy-url-worker", data: { entry: headersEntry } });
+    await runner.waitForReady();
+    const { host, port } = runner.address!;
+    const headers = await (await runner.fetch("http://localhost:3000/")).json();
+    expect(headers["x-vercel-deployment-url"]).not.toContain(`${host}:${port}`);
+    expect((await fetch(`http://${host}:${port}/`)).status).toBe(403);
   });
 
   it("injects x-vercel-forwarded-for header", async () => {

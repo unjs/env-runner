@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import type { Peer } from "crossws";
 import type { ServerPlugin } from "srvx";
 import type { EnvRunner, WorkerAddress } from "../types.ts";
+import { kProxyHeaders, type ProxyHeadersProvider } from "./runner-secret.ts";
 
 /**
  * WebSocket proxy to the active runner (`getRunner` is read per upgrade to
@@ -11,7 +12,8 @@ import type { EnvRunner, WorkerAddress } from "../types.ts";
  * `track` is called with the address a bridged WebSocket is dialed to (it may
  * throw to refuse it, closing the client with `1011`); the function it returns
  * runs once that WebSocket closes. Node upgrades are tracked by
- * `getRunner().upgrade()`.
+ * `getRunner().upgrade()`. The bridge dials with the runner's proxy headers
+ * (its worker secret and the client address).
  */
 export async function createRunnerWSProxyPlugin(
   getRunner: () => EnvRunner | undefined,
@@ -44,12 +46,19 @@ export async function createRunnerWSProxyPlugin(
     ? await import("crossws/server/bun")
     : await import("crossws/server/deno");
 
-  // Per peer: the address its target resolved to, then the `track()` settle function.
+  // Per peer: the address its target resolved to and the headers to dial it
+  // with (read together, from the same runner), then the `track()` settle function.
   const addresses = new WeakMap<Peer, WorkerAddress | undefined>();
+  const headers = new WeakMap<Peer, Record<string, string>>();
   const settles = new WeakMap<Peer, () => void>();
   const resolveTarget = (peer: Peer) => {
-    const address = getRunner()?.address;
+    const runner = getRunner() as (EnvRunner & ProxyHeadersProvider) | undefined;
+    const address = runner?.address;
     addresses.set(peer, address);
+    const proxyHeaders = runner?.[kProxyHeaders]?.(_peerAddress(peer));
+    if (proxyHeaders) {
+      headers.set(peer, proxyHeaders);
+    }
     return resolveWSProxyTarget(address, peer.request.url);
   };
   const proxy = createWebSocketProxy({
@@ -66,6 +75,8 @@ export async function createRunnerWSProxyPlugin(
         .catch(() => {})
         .then(() => resolveTarget(peer));
     },
+    // crossws's Bun/Deno `WebSocket` clients take headers.
+    headers: (peer) => headers.get(peer),
     // Exactly one `onUpstreamClose()` per `onUpstreamConnect()` (crossws >= 0.4.16).
     onUpstreamConnect:
       track &&
@@ -82,6 +93,18 @@ export async function createRunnerWSProxyPlugin(
   });
 
   return plugin({ resolve: () => proxy });
+}
+
+/**
+ * The client address of a bridged peer: crossws's `remoteAddress` (Deno's is
+ * read at upgrade time; `peer.request.ip` throws once the request closed).
+ */
+function _peerAddress(peer: Peer): string | undefined {
+  try {
+    return peer.remoteAddress;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Upstream URL for the Bun/Deno bridge (Deno needs `--unstable-net` for `ws+unix://`). */
