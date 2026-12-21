@@ -12,7 +12,11 @@ import type { VirtualModuleUpdates } from "./virtual-loader.ts";
 
 import { closedBeforeReadyError, errorWithCause } from "./common/errors.ts";
 import { createRunnerWSProxyPlugin } from "./common/ws-proxy.ts";
-import { kProxyHeaders, type ProxyHeadersProvider } from "./common/runner-secret.ts";
+import {
+  getProxyHeaders,
+  kProxyHeaders,
+  type ProxyHeadersProvider,
+} from "./common/runner-secret.ts";
 
 /** Default `drain` timeout of `RunnerManager.reload()`. */
 const DRAIN_TIMEOUT = 60_000;
@@ -73,11 +77,20 @@ export class RunnerManager implements EnvRunner, AsyncDisposable {
     return this._runner?.address;
   }
 
-  /** The active runner's proxy headers (read with `address`, in the same tick). */
-  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
-    return (this._runner as (EnvRunner & ProxyHeadersProvider) | undefined)?.[kProxyHeaders]?.(
+  /**
+   * The active runner's proxy headers (see {@link EnvRunner.proxyHeaders}).
+   * Read them in the same tick as `address`, so both come from one runner.
+   */
+  proxyHeaders(clientIp?: string): Record<string, string> | undefined {
+    return getProxyHeaders(
+      this._runner as (EnvRunner & ProxyHeadersProvider) | undefined,
       clientIp,
     );
+  }
+
+  /** Alias of `proxyHeaders()`. */
+  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
+    return this.proxyHeaders(clientIp);
   }
 
   /**

@@ -4,7 +4,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { describe, expect, it, afterEach } from "vitest";
-import type { EnvRunner } from "../src/index.ts";
+import { RunnerManager, type EnvRunner } from "../src/index.ts";
 import { kProxyHeaders, SECRET_HEADER, withRunnerHeaders } from "../src/common/runner-secret.ts";
 import { CLIENT_IP_HEADER } from "../src/common/client-ip.ts";
 import { NodeWorkerEnvRunner } from "../src/runners/node-worker/runner.ts";
@@ -68,9 +68,26 @@ for (const { name, create, skip } of runners) {
       const { host, port } = runner.address!;
       return {
         url: `http://${host || "127.0.0.1"}:${port}/`,
-        headers: (runner as any)[kProxyHeaders](),
+        headers: runner.proxyHeaders!()!,
       };
     }
+
+    it("returns the proxy headers from `proxyHeaders()` (also on the manager)", async () => {
+      const { headers } = await start();
+      expect(headers).toEqual({ [SECRET_HEADER]: expect.stringMatching(/^[\da-f-]{36}$/) });
+      const token = headers[SECRET_HEADER];
+      expect(runner!.proxyHeaders!("203.0.113.7")).toEqual({
+        [SECRET_HEADER]: token,
+        [CLIENT_IP_HEADER]: `${token} 203.0.113.7`,
+      });
+      // The symbol stays an alias.
+      expect((runner as any)[kProxyHeaders]("203.0.113.7")).toEqual(
+        runner!.proxyHeaders!("203.0.113.7"),
+      );
+      const manager = new RunnerManager(runner);
+      expect(manager.proxyHeaders("203.0.113.7")).toEqual(runner!.proxyHeaders!("203.0.113.7"));
+      expect(new RunnerManager().proxyHeaders()).toBeUndefined();
+    });
 
     it("refuses requests without the runner's secret", async () => {
       const { url, headers } = await start();
@@ -172,7 +189,7 @@ describe("worker secret: runners without one", () => {
       listen: { port: 0, hostname: "127.0.0.1" },
     });
     await runner.waitForReady();
-    expect((runner as any)[kProxyHeaders]()).toBeUndefined();
+    expect(runner.proxyHeaders!()).toBeUndefined();
     const res = await fetch(`http://127.0.0.1:${runner.address!.port}/`, {
       headers: { [CLIENT_IP_HEADER]: "198.51.100.1" },
     });
@@ -187,7 +204,7 @@ describe("worker secret: runners without one", () => {
   it("self runner keeps the request's own `ip`", async () => {
     runner = new SelfEnvRunner({ name: "secret-self", data: { entry: clientEntry } });
     await runner.waitForReady();
-    expect((runner as any)[kProxyHeaders]()).toBeUndefined();
+    expect(runner.proxyHeaders!()).toBeUndefined();
     const res = await runner.fetch(clientRequest("http://localhost/", "203.0.113.7"));
     expect(await res.json()).toEqual({ ip: "203.0.113.7", secret: null, clientIp: null });
   });

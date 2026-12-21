@@ -97,6 +97,13 @@ export interface EnvRunner extends RunnerRPCHooks, AsyncDisposable {
   /** Proxy a WebSocket upgrade request to the worker. */
   upgrade?: UpgradeHandler;
 
+  /**
+   * Headers to add to a request or WebSocket upgrade sent to `address`
+   * directly (outside `fetch()`/`upgrade()`): the runner's token, and the
+   * client IP when `clientIp` is given. `undefined` when none are needed.
+   */
+  proxyHeaders?(clientIp?: string): Record<string, string> | undefined;
+
   /** Returns a promise that resolves when the runner becomes ready. */
   waitForReady(timeout?: number): Promise<void>;
 

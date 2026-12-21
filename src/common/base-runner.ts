@@ -375,9 +375,19 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     await this.close();
   }
 
-  /** Headers for a request proxied to the worker outside `fetch()`/`upgrade()`. */
-  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
+  /**
+   * Headers for a request or WebSocket upgrade sent to `address` outside
+   * `fetch()`/`upgrade()`: the runner's token and, with `clientIp`, the
+   * client's address (`request.ip` in the worker). `undefined` when the
+   * worker doesn't check the token (`listen`, `self`, miniflare).
+   */
+  proxyHeaders(clientIp?: string): Record<string, string> | undefined {
     return this._requireToken ? runnerProxyHeaders(this._clientIPToken, clientIp) : undefined;
+  }
+
+  /** Alias of `proxyHeaders()`. */
+  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
+    return this.proxyHeaders(clientIp);
   }
 
   [Symbol.for("nodejs.util.inspect.custom")]() {
