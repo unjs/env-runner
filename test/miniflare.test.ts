@@ -499,7 +499,7 @@ describe("MiniflareEnvRunner (node_modules resolution)", () => {
         `exports.version = require("./package.json").version;`,
         `exports.data = require("./data.json");`,
       ].join("\n"),
-      "node_modules/cjs-pkg/data.json": JSON.stringify({ list: [1, 2] }),
+      "node_modules/cjs-pkg/data.json": "\uFEFF" + JSON.stringify({ list: [1, 2] }),
       "app.mjs": `import cjs from "cjs-pkg";\nexport default { fetch: () => Response.json(cjs) };`,
     });
 
