@@ -19,13 +19,26 @@ export const SECRET_DATA_KEY = "__envRunnerSecret";
 export const SECRET_HEADER = "x-env-runner-secret";
 
 /**
- * Internal runner method returning the headers to add to a request proxied
- * to its worker (`undefined`: none), e.g. by the Bun/Deno WebSocket bridge.
+ * Runner method returning the headers to add to a request proxied to its
+ * worker (`undefined`: none), e.g. by the Bun/Deno WebSocket bridge. Kept as
+ * an alias of the public `proxyHeaders()` method.
  */
 export const kProxyHeaders: unique symbol = Symbol.for("env-runner.proxyHeaders");
 
 export interface ProxyHeadersProvider {
+  proxyHeaders?: (clientIp?: string) => Record<string, string> | undefined;
   [kProxyHeaders]?: (clientIp?: string) => Record<string, string> | undefined;
+}
+
+/** A runner's proxy headers: its `proxyHeaders()` method, else the `kProxyHeaders` one. */
+export function getProxyHeaders(
+  runner: ProxyHeadersProvider | undefined,
+  clientIp?: string,
+): Record<string, string> | undefined {
+  if (typeof runner?.proxyHeaders === "function") {
+    return runner.proxyHeaders(clientIp);
+  }
+  return runner?.[kProxyHeaders]?.(clientIp);
 }
 
 /** The headers a host adds to a request proxied to a worker that checks the token. */

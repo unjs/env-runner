@@ -277,7 +277,7 @@ Behind the proxy, the worker's server listens on a loopback port that other loca
 
 WebSocket upgrades also carry the client's address then: crossws `peer.remoteAddress` on Node.js, `peer.request.ip` on Bun/Deno.
 
-Code that connects to `runner.address` directly gets `403`. A custom worker can check the token the same way with `runnerSecretPlugin(data[SECRET_DATA_KEY])` as its last srvx plugin (`data[SECRET_DATA_KEY]` is only set when the worker must check it).
+Code that connects to `runner.address` directly gets `403`, unless it sends the headers of `runner.proxyHeaders(clientIP?)` (also on `RunnerManager`, for its active runner: read them in the same tick as `address`). They carry the token and, with `clientIP`, the client's address (`request.ip` in the worker); `undefined` means none are needed (`listen`, `SelfEnvRunner`, `MiniflareEnvRunner`). A custom worker can check the token the same way with `runnerSecretPlugin(data[SECRET_DATA_KEY])` as its last srvx plugin (`data[SECRET_DATA_KEY]` is only set when the worker must check it).
 
 #### Public listener (`listen`)
 

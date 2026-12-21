@@ -3,7 +3,7 @@ import type { Socket } from "node:net";
 import type { Peer } from "crossws";
 import type { ServerPlugin } from "srvx";
 import type { EnvRunner, WorkerAddress } from "../types.ts";
-import { kProxyHeaders, type ProxyHeadersProvider } from "./runner-secret.ts";
+import { getProxyHeaders, type ProxyHeadersProvider } from "./runner-secret.ts";
 
 /**
  * WebSocket proxy to the active runner (`getRunner` is read per upgrade to
@@ -55,7 +55,7 @@ export async function createRunnerWSProxyPlugin(
     const runner = getRunner() as (EnvRunner & ProxyHeadersProvider) | undefined;
     const address = runner?.address;
     addresses.set(peer, address);
-    const proxyHeaders = runner?.[kProxyHeaders]?.(_peerAddress(peer));
+    const proxyHeaders = getProxyHeaders(runner, _peerAddress(peer));
     if (proxyHeaders) {
       headers.set(peer, proxyHeaders);
     }
