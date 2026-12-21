@@ -1355,6 +1355,10 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
               return new Response(null, { status: 404 });
             }
           }
+          // Like Node's `require()`, ignore a leading BOM (workerd's JSON parser rejects it).
+          if (transformed === undefined && resolvedPath.endsWith(".json")) {
+            return Response.json({ name, json: contents!.replace(/^\uFEFF/, "") });
+          }
           // workerd compiles WebAssembly modules only (never bytes at runtime).
           if (transformed === undefined && resolvedPath.endsWith(".wasm")) {
             return Response.json({ name, wasm: Array.from(readFileSync(resolvedPath)) });
