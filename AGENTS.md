@@ -87,6 +87,7 @@ Details in [`.agents/MINIFLARE.md`](.agents/MINIFLARE.md). In short: the wrapper
 
 - Runner tests spawn workers from `dist/` (resolved via the self-linked `env-runner` package), so run `pnpm build` after worker-side changes before `pnpm vitest run`
 - `test/runners.test.ts` is the cross-runner suite; bun/deno cases auto-skip when the runtime is missing. Runner-specific test notes live in each runner doc
+- Deno workers (`--node-modules-dir=auto --no-lock`, also in `test/global-setup.ts`) relink `node_modules/<dep>` to the newest version matching `package.json`, ignoring `pnpm-lock.yaml`. `miniflare` is therefore pinned to an exact version, so the tests run the locked one
 
 ## Scripts
 
