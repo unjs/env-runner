@@ -32,6 +32,7 @@ import { NetlifyEnvRunner } from "../src/runners/netlify/runner.ts";
 
 const _dir = dirname(fileURLToPath(import.meta.url));
 const appEntry = resolve(_dir, "./fixtures/app.mjs");
+const ipEntry = resolve(_dir, "./fixtures/app-ip.mjs");
 
 const runners = [
   {
@@ -116,6 +117,37 @@ for (const runnerDef of runners) {
       await waitForReady(runner);
       expect(runner.ready).toBe(true);
       expect(runner.closed).toBe(false);
+    });
+
+    // Worker servers see the runner proxy's loopback socket (unjs/env-runner#113).
+    it("sets `request.ip` to the client IP of a srvx request", async () => {
+      runner = create(opts("client-ip", { data: { entry: ipEntry } }));
+      await waitForReady(runner);
+      const request = new Request("http://localhost/", {
+        headers: { "x-env-runner-client-ip": "forged 203.0.113.9" },
+      });
+      Object.defineProperty(request, "ip", { value: "192.0.2.7" });
+      const body = await (await runner.fetch(request)).json();
+      expect(body.ip).toBe("192.0.2.7");
+      if (name !== "MiniflareEnvRunner" && name !== "SelfEnvRunner") {
+        expect(body.header).toBeNull();
+        expect(body.nodeHeader).toBeNull();
+      }
+    });
+
+    it("ignores a client-sent client IP header", async () => {
+      runner = create(opts("client-ip-forged", { data: { entry: ipEntry } }));
+      await waitForReady(runner);
+      const body = await (
+        await runner.fetch("http://localhost/", {
+          headers: { "x-env-runner-client-ip": "forged 203.0.113.9" },
+        })
+      ).json();
+      expect(body.ip).not.toBe("203.0.113.9");
+      if (name !== "MiniflareEnvRunner" && name !== "SelfEnvRunner") {
+        expect(body.header).toBeNull();
+        expect(body.nodeHeader).toBeNull();
+      }
     });
 
     it("fetches from runner", async () => {

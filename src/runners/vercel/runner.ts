@@ -3,6 +3,7 @@ import type { WorkerHooks } from "../../types.ts";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
+import { requestIP } from "../../common/client-ip.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 import { NodeWorkerEnvRunner } from "../node-worker/runner.ts";
 import { warnIfVercelOidcTokenInvalid } from "./oidc.ts";
@@ -59,6 +60,7 @@ export class VercelEnvRunner extends NodeWorkerEnvRunner {
     const clientIp =
       headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       headers.get("x-real-ip") ||
+      requestIP(input) ||
       "127.0.0.1";
 
     if (!headers.has("x-vercel-forwarded-for")) {

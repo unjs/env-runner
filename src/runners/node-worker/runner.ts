@@ -97,7 +97,7 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
         name: this._name,
         ...this._data,
         ...plugins,
-        ...this._listenWorkerData(),
+        ...this._serverWorkerData(),
       },
       transferList: port ? [port] : undefined,
     }) as Worker & { _exitCode?: number };

@@ -14,7 +14,7 @@ Extends `NodeWorkerEnvRunner`; the worker sets up `globalThis.Netlify`, then imp
 
 Request headers only, each set only when absent:
 
-- `x-nf-client-connection-ip` — first `x-forwarded-for` entry, else `x-real-ip`, else `127.0.0.1` (also fills `x-forwarded-for`/`x-real-ip`)
+- `x-nf-client-connection-ip` — first `x-forwarded-for` entry, else `x-real-ip`, else the request's `ip` (srvx), else `127.0.0.1` (also fills `x-forwarded-for`/`x-real-ip`)
 - `x-nf-account-id`/`x-nf-site-id`/`x-nf-deploy-id` `"0"`, `x-nf-deploy-context` `dev`
 - `x-nf-geo` — base64 JSON `{ city: "localhost", country: { code: "dev" } }`
 - `x-nf-request-id` — `crypto.randomUUID()`

@@ -8,6 +8,7 @@ import type {
   WorkerHooks,
 } from "../types.ts";
 
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { proxyFetch, proxyUpgrade } from "httpxy";
 import type { ProxyFetchOptions } from "httpxy";
@@ -28,6 +29,7 @@ import type {
 import { closedBeforeReadyError } from "./errors.ts";
 import { hostEnv } from "./host-env.ts";
 import { LISTEN_DATA_KEY } from "./worker-utils.ts";
+import { CLIENT_IP_DATA_KEY, withClientIPHeader } from "./client-ip.ts";
 import { PLUGINS_DATA_KEY } from "../plugin/hooks.ts";
 import type { PluginWorkerData } from "../plugin/hooks.ts";
 import { createPluginPipeline, transformVirtualModules } from "../plugin/pipeline.ts";
@@ -109,6 +111,8 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
   protected _transformChannel?: TransformChannelHost;
   // The `listen` option, sent to the worker as `data[LISTEN_DATA_KEY]`.
   protected _listen?: ListenOptions;
+  // Authenticates the client IP header to the worker (`data[CLIENT_IP_DATA_KEY]`).
+  protected _clientIPToken: string = randomUUID();
 
   constructor(opts: {
     name: string;
@@ -169,6 +173,11 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
       request instanceof Request && init?.signal === undefined ? request.signal : undefined;
     if (signal) {
       init = { ...init, signal };
+    }
+    // The worker sees the proxy's loopback socket: pass the client IP on.
+    const headers = withClientIPHeader(request, init, this._clientIPToken);
+    if (headers) {
+      init = { ...init, headers };
     }
     try {
       return await (this._address.protocol === "https"
@@ -398,7 +407,7 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     if (this._plugins) {
       data = { ...data, ...this._pluginWorkerData("socket") };
     }
-    data = { ...data, ...this._listenWorkerData() };
+    data = { ...data, ...this._serverWorkerData() };
     try {
       this._processData = JSON.stringify(data);
     } catch (error: any) {
@@ -438,9 +447,18 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     };
   }
 
-  /** Runner data entry for the `listen` option (none without it). */
-  protected _listenWorkerData(): { [LISTEN_DATA_KEY]?: ListenOptions } {
-    return this._listen ? { [LISTEN_DATA_KEY]: this._listen } : {};
+  /**
+   * Runner data entries for the worker server: the client IP token, and the
+   * `listen` option (none without it).
+   */
+  protected _serverWorkerData(): {
+    [CLIENT_IP_DATA_KEY]: string;
+    [LISTEN_DATA_KEY]?: ListenOptions;
+  } {
+    return {
+      [CLIENT_IP_DATA_KEY]: this._clientIPToken,
+      ...(this._listen && { [LISTEN_DATA_KEY]: this._listen }),
+    };
   }
 
   /**
