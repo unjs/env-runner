@@ -13,12 +13,15 @@ import {
   shutdownWorker,
   LISTEN_DATA_KEY,
   CLIENT_IP_DATA_KEY,
+  PREWARM_DATA_KEY,
   type AppEntry,
 } from "../../common/worker-utils.ts";
 import { handleUpdateVirtualModules } from "../../common/virtual-modules.ts";
 import { runnerSecretPlugin, SECRET_DATA_KEY } from "../../common/runner-secret.ts";
 
-const data = workerData || {};
+// A pre-started worker has its dependencies loaded (static imports above) and
+// waits here for the runner that takes it over.
+const data = workerData?.[PREWARM_DATA_KEY] ? await receiveInitData() : workerData || {};
 const sendMessage = (message: unknown) => parentPort?.postMessage(message);
 
 let unregisterHooks: () => void;
@@ -95,3 +98,19 @@ parentPort?.on("message", async (message) => {
 
   entry.ipc?.onMessage?.(message);
 });
+
+function receiveInitData(): Promise<Record<string, any>> {
+  return new Promise((resolve) => {
+    parentPort!.once("message", (message) => {
+      // The env when the runner took the worker over, not when it started.
+      const env = message.env || {};
+      for (const key of Object.keys(process.env)) {
+        if (!(key in env)) {
+          delete process.env[key];
+        }
+      }
+      Object.assign(process.env, env);
+      resolve(message.data || {});
+    });
+  });
+}

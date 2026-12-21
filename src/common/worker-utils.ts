@@ -46,6 +46,12 @@ export interface AppEntry extends Omit<ServerOptions, "fetch"> {
 export const LISTEN_DATA_KEY = "__envRunnerListen";
 
 /**
+ * `workerData` key of a pre-started node worker (`prewarm` runner option): it
+ * loads its dependencies, then waits for `{ event: "init-data", data, env }`.
+ */
+export const PREWARM_DATA_KEY = "__envRunnerPrewarm";
+
+/**
  * Worker-owned srvx options: the worker listens on a random loopback port
  * behind the proxy, or on the runner's `listen` address.
  */

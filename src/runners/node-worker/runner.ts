@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 import { BaseEnvRunner } from "../../common/base-runner.ts";
 import { PLUGINS_DATA_KEY } from "../../plugin/hooks.ts";
 import { hostEnv } from "../../common/host-env.ts";
+import { PREWARM_DATA_KEY } from "../../common/worker-utils.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 
 export type { EnvRunnerData };
@@ -19,8 +20,55 @@ const _evalEntry = process.execArgv.some(
   (arg) => arg === "--input-type" || arg.startsWith("--input-type="),
 );
 
+type RunnerWorker = Worker & { _exitCode?: number };
+
+function spawnWorker(workerEntry: string, workerData: unknown, transferList?: any[]): RunnerWorker {
+  // Rethrown as an uncaught exception whatever `--unhandled-rejections` is.
+  const source = _evalEntry
+    ? `import(${JSON.stringify(pathToFileURL(workerEntry).href)}).catch((error) => queueMicrotask(() => { throw error; }))`
+    : workerEntry;
+  return new Worker(source, { eval: _evalEntry, env: hostEnv(), workerData, transferList });
+}
+
+// One pre-started built-in worker (`prewarm` option), shared by all runners.
+let _spare: RunnerWorker | undefined;
+// Built-in worker runners started in this process: from the second on, the
+// process reloads, and a ready runner starts a spare by default.
+let _started = 0;
+
+function prewarmWorker(workerEntry: string) {
+  if (_spare) {
+    return;
+  }
+  const worker = spawnWorker(workerEntry, { [PREWARM_DATA_KEY]: true });
+  // An idle spare must not keep the host alive.
+  worker.unref();
+  const drop = () => {
+    if (_spare === worker) {
+      _spare = undefined;
+    }
+  };
+  worker.once("exit", drop);
+  // A spare that fails to start is dropped; the next runner spawns its own.
+  worker.once("error", drop);
+  _spare = worker;
+}
+
+function takeSpare(): RunnerWorker | undefined {
+  const worker = _spare;
+  _spare = undefined;
+  // `threadId` is -1 once the thread exited (before the `exit` event).
+  if (!worker || worker.threadId === -1) {
+    return;
+  }
+  worker.removeAllListeners();
+  worker.ref();
+  return worker;
+}
+
 export class NodeWorkerEnvRunner extends BaseEnvRunner {
-  #worker?: Worker & { _exitCode?: number };
+  #worker?: RunnerWorker;
+  #prewarm?: boolean;
 
   constructor(opts: {
     name: string;
@@ -31,6 +79,15 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
     plugins?: EnvRunnerPluginOption[];
     /** Serve on this public address from the worker (see `ListenOptions`). */
     listen?: ListenOptions;
+    /**
+     * Once ready, start the worker of the next runner: it loads its
+     * dependencies (srvx, crossws, env-runner) ahead of time and only imports
+     * the entry when that runner starts. Built-in worker (no `workerEntry`) only.
+     *
+     * Default: once the process has started a second runner (it reloads),
+     * except with `listen`. `true`: from the first runner on. `false`: never.
+     */
+    prewarm?: boolean;
   }) {
     super({
       ...opts,
@@ -41,6 +98,7 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
           import.meta.resolve("env-runner/runners/node-worker/worker"),
         )),
     });
+    this.#prewarm = opts.prewarm;
     // Resolve factory-valued `data.virtual` sources before spawning, since
     // functions can't be passed via `workerData`. Stays synchronous otherwise.
     this._initWithVirtualData(() => this.#initWorker());
@@ -78,6 +136,10 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
   // #region Private methods
 
+  #shouldPrewarm() {
+    return this.#prewarm ?? (_started > 1 && !this._listen);
+  }
+
   #initWorker() {
     if (!existsSync(this._workerEntry)) {
       this.close(`worker entry not found in "${this._workerEntry}".`);
@@ -86,21 +148,21 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
     const plugins = this._pluginWorkerData("port");
     const port = plugins[PLUGINS_DATA_KEY]?.port;
-    // Rethrown as an uncaught exception whatever `--unhandled-rejections` is.
-    const source = _evalEntry
-      ? `import(${JSON.stringify(pathToFileURL(this._workerEntry).href)}).catch((error) => queueMicrotask(() => { throw error; }))`
-      : this._workerEntry;
-    const worker = new Worker(source, {
-      eval: _evalEntry,
-      env: hostEnv(),
-      workerData: {
-        name: this._name,
-        ...this._data,
-        ...plugins,
-        ...this._serverWorkerData(),
-      },
-      transferList: port ? [port] : undefined,
-    }) as Worker & { _exitCode?: number };
+    const data = {
+      name: this._name,
+      ...this._data,
+      ...plugins,
+      ...this._serverWorkerData(),
+    };
+    const transferList = port ? [port] : undefined;
+    const builtin = this._workerEntry === _defaultEntry;
+    if (builtin) {
+      _started++;
+    }
+    // A pre-started worker queues the data until it has loaded its dependencies.
+    const spare = builtin ? takeSpare() : undefined;
+    spare?.postMessage({ event: "init-data", data, env: hostEnv() }, transferList);
+    const worker = spare || spawnWorker(this._workerEntry, data, transferList);
 
     worker.once("exit", (code) => {
       worker._exitCode = code;
@@ -114,6 +176,10 @@ export class NodeWorkerEnvRunner extends BaseEnvRunner {
 
     worker.on("message", (message) => {
       this._handleMessage(message);
+      if (message?.address && builtin && this.#shouldPrewarm()) {
+        // After the requests waiting for this runner went out.
+        setImmediate(() => prewarmWorker(this._workerEntry));
+      }
     });
 
     this.#worker = worker;

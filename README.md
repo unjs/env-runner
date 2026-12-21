@@ -279,6 +279,24 @@ WebSocket upgrades also carry the client's address then: crossws `peer.remoteAdd
 
 Code that connects to `runner.address` directly gets `403`, unless it sends the headers of `runner.proxyHeaders(clientIP?)` (also on `RunnerManager`, for its active runner: read them in the same tick as `address`). They carry the token and, with `clientIP`, the client's address (`request.ip` in the worker); `undefined` means none are needed (`listen`, `SelfEnvRunner`, `MiniflareEnvRunner`). A custom worker can check the token the same way with `runnerSecretPlugin(data[SECRET_DATA_KEY])` as its last srvx plugin (`data[SECRET_DATA_KEY]` is only set when the worker must check it).
 
+#### Pre-started worker (`prewarm`)
+
+A dev server that makes a new `NodeWorkerEnvRunner` after each rebuild waits each time for a new thread to start and load srvx, crossws and env-runner, none of which depends on the app. So once the process has started a second runner (it reloads), a runner that becomes ready starts the worker of the next one: it loads those and waits. The next `NodeWorkerEnvRunner` takes it over and only imports its entry (about 50 ms less per reload on Node.js 24).
+
+```ts
+// Default: from the second runner on, except with `listen`
+new NodeWorkerEnvRunner({ name: "app", data: { entry } });
+// From the first runner on (e.g. to pre-start one before the first build)
+new NodeWorkerEnvRunner({ name: "app", data: { entry }, prewarm: true });
+// Never start one (it still takes one that is waiting)
+new NodeWorkerEnvRunner({ name: "app", data: { entry }, prewarm: false });
+// For `EnvServer`: `runnerOptions: { prewarm: false }`
+```
+
+- At most one worker waits, shared by all runners of the process (about 20 MB). It doesn't keep the process alive
+- It gets the runner's data (virtual modules, plugins, `listen`) and `process.env` when it is taken over, not when it started
+- The built-in worker only: a runner with a custom `workerEntry` (and `VercelEnvRunner`/`NetlifyEnvRunner`) always starts its own
+
 #### Public listener (`listen`)
 
 By default the worker's server listens on a random loopback port, and the host proxies requests to it (`runner.fetch()`, `manager.wsSrvxPlugin()`). In production, that means two HTTP servers per request. With the `listen` option, the worker's server binds the public address instead, and clients (WebSockets included) reach it directly. The host only supervises it: readiness, `shutdown()`, and restarting it when it crashes (`onClose`). Supported by `NodeWorkerEnvRunner`, `NodeProcessEnvRunner`, `BunProcessEnvRunner`, `DenoProcessEnvRunner` and `SelfEnvRunner`; `MiniflareEnvRunner` closes with an error when it is set.
