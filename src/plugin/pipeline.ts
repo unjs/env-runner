@@ -268,7 +268,7 @@ export interface SourceMapLike {
   version?: number;
   mappings: string;
   names?: string[];
-  sources?: string[];
+  sources?: (string | null)[];
   sourcesContent?: (string | null)[];
 }
 
