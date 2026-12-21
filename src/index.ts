@@ -51,6 +51,7 @@ export { type RunnerName, type LoadRunnerOptions, loadRunner } from "./loader.ts
 export {
   toServerOptions,
   LISTEN_DATA_KEY,
+  CLIENT_IP_DATA_KEY,
   RESERVED_SERVER_OPTIONS,
   RESERVED_RUNTIME_OPTIONS,
   type AppEntry,
@@ -58,6 +59,7 @@ export {
   type AppEntryIPCContext,
 } from "./common/worker-utils.ts";
 export { resolveRuntimeDep, type RuntimeDep } from "./common/runtime-deps.ts";
+export { runnerSecretPlugin, SECRET_DATA_KEY } from "./common/runner-secret.ts";
 export {
   type DenoProcessEnvRunnerData,
   DenoProcessEnvRunner,

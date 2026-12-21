@@ -26,9 +26,13 @@ const supervisorEntry = resolve(_dir, "./fixtures/orphan-supervisor.mjs");
 
 // The worker keeps serving HTTP while alive, so probe its port instead of the
 // pid: a killed-but-unreaped worker is a zombie that still passes kill(pid, 0).
-async function fetchWorker(address: { host?: string; port: number }): Promise<string | undefined> {
+async function fetchWorker(
+  address: { host?: string; port: number },
+  headers?: Record<string, string>,
+): Promise<string | undefined> {
   try {
     const res = await fetch(`http://${address.host || "127.0.0.1"}:${address.port}/`, {
+      headers,
       signal: AbortSignal.timeout(1000),
     });
     return await res.text();
@@ -63,6 +67,7 @@ describe("orphan workers on supervisor death", () => {
           const info = await new Promise<{
             workerPid: number;
             address: { host?: string; port: number };
+            headers?: Record<string, string>;
           }>((resolve, reject) => {
             let buf = "";
             supervisor.stdout!.on("data", (chunk) => {
@@ -81,7 +86,7 @@ describe("orphan workers on supervisor death", () => {
           workerPid = info.workerPid;
 
           // Sanity check: worker is serving before the supervisor dies
-          expect(await fetchWorker(info.address)).toBe(String(workerPid));
+          expect(await fetchWorker(info.address, info.headers)).toBe(String(workerPid));
 
           // Simulate non-graceful supervisor death (no IPC shutdown message)
           supervisor.kill("SIGKILL");
@@ -91,7 +96,7 @@ describe("orphan workers on supervisor death", () => {
           const deadline = Date.now() + 5000;
           do {
             await new Promise((r) => setTimeout(r, 100));
-            alive = await fetchWorker(info.address);
+            alive = await fetchWorker(info.address, info.headers);
           } while (alive !== undefined && Date.now() < deadline);
 
           expect(alive, `worker ${workerPid} kept serving after supervisor death`).toBeUndefined();

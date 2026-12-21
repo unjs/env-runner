@@ -73,6 +73,7 @@ if (!globalThis.process) { globalThis.process = __process; }`;
     : `return __server.fetch(request, env, ctx);`;
 
   return /* js */ `${processShim}
+import { waitUntil as __waitUntil } from "cloudflare:workers";
 ${staticReExport}
 ${workerExports}
 
@@ -237,10 +238,15 @@ function __sendMessage(message) {
   const payload = JSON.stringify(message);
   const env = __ipcEnv;
   if (env && env[__IPC_BINDING]) {
-    env[__IPC_BINDING].fetch("http://localhost/__ipc", {
+    const sent = env[__IPC_BINDING].fetch("http://localhost/__ipc", {
       method: "POST",
       body: payload,
     }).catch(() => {});
+    // Keep the send alive past the current request: workerd cancels pending
+    // subrequests once a response is returned.
+    try {
+      __waitUntil(sent);
+    } catch {}
     return;
   }
   if (__serverWs) {

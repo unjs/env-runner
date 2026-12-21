@@ -608,7 +608,9 @@ describe("MiniflareEnvRunner (node_modules resolution)", () => {
       "polyfill/node/process.mjs": `import { nextTick } from "../_internal/utils.mjs";\nexport default { nextTick };`,
       "polyfill/_internal/utils.mjs": `export const nextTick = () => {};`,
       "node_modules/cjs-pkg/package.json": JSON.stringify({ name: "cjs-pkg", main: "index.cjs" }),
-      "node_modules/cjs-pkg/index.cjs": `module.exports = typeof require("node:process").nextTick;`,
+      // Not a built-in: newer workerd loads `require("node:*")` built-ins
+      // without asking the fallback service.
+      "node_modules/cjs-pkg/index.cjs": `module.exports = typeof require("process-polyfill").nextTick;`,
       "app.mjs": `import value from "cjs-pkg";\nexport default { fetch: () => new Response(value) };`,
     });
     const seen: string[] = [];
@@ -619,7 +621,7 @@ describe("MiniflareEnvRunner (node_modules resolution)", () => {
       plugins: [
         {
           resolveId: {
-            filter: { id: /^node:process$/ },
+            filter: { id: /^process-polyfill$/ },
             handler(source) {
               seen.push(source);
               return join(dir, "polyfill/node/process.mjs");
@@ -633,7 +635,7 @@ describe("MiniflareEnvRunner (node_modules resolution)", () => {
     const res = await runner.fetch("http://localhost/");
     expect(await res.text()).toBe("function");
     // Resolved once: the redirect's re-request reuses it.
-    expect(seen).toEqual(["node:process"]);
+    expect(seen).toEqual(["process-polyfill"]);
   });
 
   it.each(["import", "require"])(

@@ -1,6 +1,28 @@
 # Changelog
 
 
+## v0.3.12
+
+[compare changes](https://github.com/unjs/env-runner/compare/v0.3.11...v0.3.12)
+
+### 🚀 Enhancements
+
+- Workers only answer their runner ([#116](https://github.com/unjs/env-runner/pull/116))
+
+### 🩹 Fixes
+
+- **node-worker:** Load the worker entry with a dynamic import when the host has `--input-type` ([#115](https://github.com/unjs/env-runner/pull/115))
+- **miniflare:** Keep dev workers on the legacy module registry ([#114](https://github.com/unjs/env-runner/pull/114))
+- Pass the client IP to worker servers as `request.ip` ([#117](https://github.com/unjs/env-runner/pull/117))
+- Disable the worker's Node keep-alive timeout behind the runner proxy ([#118](https://github.com/unjs/env-runner/pull/118))
+- **miniflare:** Keep IPC messages alive with `waitUntil` and pin miniflare for tests ([#119](https://github.com/unjs/env-runner/pull/119))
+
+### ❤️ Contributors
+
+- Pi0x <x@pi0.io>
+- Christoph Nakazawa <xnakazawa@pm.me>
+- Daniel Roe ([@danielroe](https://github.com/danielroe))
+
 ## v0.3.11
 
 [compare changes](https://github.com/unjs/env-runner/compare/v0.3.10...v0.3.11)

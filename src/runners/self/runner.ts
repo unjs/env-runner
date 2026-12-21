@@ -61,6 +61,8 @@ export class SelfEnvRunner extends BaseEnvRunner {
     listen?: ListenOptions;
   }) {
     super({ ...opts, workerEntry: "" });
+    // No worker server to guard: requests reach the entry in-process.
+    this._requireToken = false;
     this.#init();
   }
 
