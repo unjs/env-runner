@@ -216,7 +216,7 @@ await using runner = new NodeProcessEnvRunner({
   execArgv: ["--inspect"], // Node.js flags (process-based runners)
 });
 
-// Proxy HTTP requests (retries with exponential backoff)
+// Proxy HTTP requests (waits up to ~3s for a starting worker to report its address)
 // Relative URLs are resolved against a placeholder origin
 const response = await runner.fetch("/api");
 
@@ -270,6 +270,14 @@ await runner.close();
 | `MiniflareEnvRunner`   | Cloudflare Workers (miniflare)  | WebSocket pair via `dispatchFetch` |
 | `VercelEnvRunner`      | Worker thread (Vercel context)  | `workerData` / `parentPort`        |
 | `NetlifyEnvRunner`     | Worker thread (Netlify context) | `workerData` / `parentPort`        |
+
+#### Workers only answer their runner
+
+Behind the proxy, the worker's server listens on a loopback port that other local processes (or a web page using DNS rebinding) could reach too, skipping whatever checks the host's server makes. So the built-in workers only answer their runner: every request and WebSocket upgrade the runner proxies (`runner.fetch()`, `runner.upgrade()`, and the Bun/Deno bridge of `manager.wsSrvxPlugin()`) carries the runner's token (the same per-runner token as the [client IP](#workers)), sent to the worker with the runner data (never in env vars or arguments). The worker answers anything else with `403` and strips the header before the entry's middleware, plugins and `fetch` run. `NodeWorkerEnvRunner`, `NodeProcessEnvRunner`, `BunProcessEnvRunner`, `DenoProcessEnvRunner`, `VercelEnvRunner` and `NetlifyEnvRunner` do this, except with the [`listen`](#public-listener-listen) option (the worker is the public server then). `SelfEnvRunner` has no worker server, and `MiniflareEnvRunner` doesn't check the token yet.
+
+WebSocket upgrades also carry the client's address then: crossws `peer.remoteAddress` on Node.js, `peer.request.ip` on Bun/Deno.
+
+Code that connects to `runner.address` directly gets `403`. A custom worker can check the token the same way with `runnerSecretPlugin(data[SECRET_DATA_KEY])` as its last srvx plugin (`data[SECRET_DATA_KEY]` is only set when the worker must check it).
 
 #### Public listener (`listen`)
 
@@ -752,6 +760,8 @@ The entry uses the same `AppEntry` format as the other runners, plus an optional
 
 When you don't set a compatibility date, it defaults to the date supported by the installed `workerd` binary rather than today's date — the binary always lags the calendar slightly, and pinning a future date makes `workerd` refuse to start. Set the runner's `compatibilityDate` option to pin one, or to `"latest"` to use the installed `workerd`'s supported date explicitly (no need to import `miniflare` for `supportedCompatibilityDate`). Precedence: `miniflareOptions.compatibilityDate` > `compatibilityDate` > the wrangler config's `compatibility_date` > the supported date. Whatever the source, a date newer than the installed `workerd` supports falls back to the supported date with a warning (like `wrangler dev`).
 
+The generated dev worker uses the legacy module registry by default on compatibility dates starting November 17, 2026, because its entry loader and module fallback service use that registry. This keeps the selected date and its other features. An explicit registry flag or a caller-supplied Worker script bypasses this default.
+
 An entry's `websocket` is served with crossws's Cloudflare adapter, which hands upgrades to a Durable Object (by default the `crossws` instance of the `$DurableObject` binding, when it exists). Set the runner's `crossws` option to choose them without adding Cloudflare-specific options to the entry; values the entry sets (not `undefined`) in its own `websocket.options.cloudflare` take precedence:
 
 ```ts
@@ -1027,7 +1037,7 @@ An instance is only reused by runners with the same virtual module sources. Once
 
 #### Vercel Runner
 
-Simulates a Vercel deployment environment with automatic header injection (`x-vercel-deployment-url`, `x-vercel-forwarded-for`, forwarding headers) and global context.
+Simulates a Vercel deployment environment with automatic header injection (`x-vercel-deployment-url`: the origin of the request, e.g. the dev server; `x-vercel-forwarded-for`, forwarding headers) and global context.
 
 ```ts
 import { VercelEnvRunner } from "env-runner/runners/vercel";
@@ -1113,6 +1123,8 @@ const runner = new ModuleRunner({
 ```
 
 Messages are namespaced by environment name, so multiple Vite environments can share a single runner's IPC channel.
+
+The channel sets `skipFsCheck: true`, like Vite's own server channel: it carries runner IPC, not network traffic, so modules outside `server.fs.allow` (for example linked packages) still load in the worker.
 
 **Miniflare + Vite** — combine `MiniflareEnvRunner.transformRequest` with Vite helpers for a full Cloudflare Workers dev environment with HMR and on-the-fly transforms:
 
@@ -1218,9 +1230,12 @@ The built-in worker automatically:
 1. Imports your entry module
 2. Starts a [srvx](https://srvx.h3.dev) server on a random loopback port (or the [`listen`](#public-listener-listen) address)
 3. Reports the address back to the runner via IPC
-4. Handles graceful shutdown (`runner.shutdown()`)
+4. Only answers its runner (see [Workers only answer their runner](#workers-only-answer-their-runner))
+5. Handles graceful shutdown (`runner.shutdown()`)
 
-Every other [srvx `ServerOptions`](https://srvx.h3.dev/guide/options) key exported by the entry (`error`, `maxRequestBodySize`, `trustProxy`, `reusePort`, the runtime-specific `node` / `bun` / `deno` objects, ...) is forwarded to `serve()` unchanged, so one `server.ts` can carry the same options in dev and production. The listener options are owned by the worker, which sits behind the runner's proxy (or listens where the runner's `listen` option says), and are ignored if set: `port`, `hostname`, `protocol`, `tls`, `silent`, `manual` and `gracefulShutdown` — as well as their equivalents nested in `node` (`port`, `host`, `path`, `cert`, `key`, `passphrase`, and `http2`, which srvx only supports with TLS), `bun` (`port`, `hostname`, `unix`, `tls`) and `deno` (`port`, `hostname`, `path`, `cert`, `key`). Behind the runner's proxy, Bun's idle timeout is disabled (`bun.idleTimeout: 0`) unless the entry sets one, so slow responses (such as a cold SSR render) aren't closed after Bun's default 10 seconds; with `listen`, Bun's default applies. Custom workers can reuse the same logic via the exported `toServerOptions(entry, data[LISTEN_DATA_KEY])` helper (the second argument is the runner's `listen` option).
+The worker server sees the runner proxy's loopback socket, so `runner.fetch()` passes on the client IP of a srvx request (its `request.ip`, as `RunnerManager`, `EnvServer` and frameworks using srvx give it) and the worker sets `request.ip` to it, before the entry's middleware runs. The IP travels in an `x-env-runner-client-ip` header with a per-runner token: the worker removes the header from every request and ignores one without its runner's token, so a client can't set `request.ip`. `x-forwarded-for` is left as the client sent it. Miniflare sets `cf-connecting-ip` instead; the Vercel and Netlify runners also use the client IP when the request has no `x-forwarded-for` / `x-real-ip`.
+
+Every other [srvx `ServerOptions`](https://srvx.h3.dev/guide/options) key exported by the entry (`error`, `maxRequestBodySize`, `trustProxy`, `reusePort`, the runtime-specific `node` / `bun` / `deno` objects, ...) is forwarded to `serve()` unchanged, so one `server.ts` can carry the same options in dev and production. The listener options are owned by the worker, which sits behind the runner's proxy (or listens where the runner's `listen` option says), and are ignored if set: `port`, `hostname`, `protocol`, `tls`, `silent`, `manual` and `gracefulShutdown` — as well as their equivalents nested in `node` (`port`, `host`, `path`, `cert`, `key`, `passphrase`, and `http2`, which srvx only supports with TLS), `bun` (`port`, `hostname`, `unix`, `tls`) and `deno` (`port`, `hostname`, `path`, `cert`, `key`). Behind the runner's proxy, Bun's idle timeout is disabled (`bun.idleTimeout: 0`) unless the entry sets one, so slow responses (such as a cold SSR render) aren't closed after Bun's default 10 seconds, and so is Node's keep-alive timeout (`node.keepAliveTimeout: 0`), so the worker never closes an idle connection the host is about to reuse (the host's connection pool closes idle connections instead); with `listen`, the runtime defaults apply. Custom workers can reuse the same logic via the exported `toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY])` helper (the second argument is the runner's `listen` option, the third its client IP token).
 
 For advanced use cases, you can provide a custom worker entry:
 

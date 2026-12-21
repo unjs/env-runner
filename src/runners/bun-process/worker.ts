@@ -10,9 +10,11 @@ import {
   registerWorkerHooks,
   shutdownWorker,
   LISTEN_DATA_KEY,
+  CLIENT_IP_DATA_KEY,
   type AppEntry,
 } from "../../common/worker-utils.ts";
 import { handleUpdateVirtualModules } from "../../common/virtual-modules.ts";
+import { runnerSecretPlugin, SECRET_DATA_KEY } from "../../common/runner-secret.ts";
 import { receiveProcessData } from "../../common/process-data.ts";
 
 // Exit with the supervisor to avoid orphans; registered before a possibly slow entry import.
@@ -32,9 +34,14 @@ try {
   // The entry's own srvx options are forwarded, so `serve()` can throw on a
   // bad option — keep it inside the init-error path for an actionable message.
   server = serve({
-    ...toServerOptions(entry, data[LISTEN_DATA_KEY]),
+    ...toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY]),
     fetch: (request) => entry.fetch(request),
-    plugins: [...(entry.plugins || []), ...(entry.websocket ? [wsPlugin(entry.websocket)] : [])],
+    plugins: [
+      ...(entry.plugins || []),
+      ...(entry.websocket ? [wsPlugin(entry.websocket)] : []),
+      // Last, so it refuses requests without the runner's token before the others run.
+      ...(data[SECRET_DATA_KEY] ? [runnerSecretPlugin(data[SECRET_DATA_KEY])] : []),
+    ],
   });
   await server.ready();
 } catch (error: any) {

@@ -11,6 +11,7 @@ import { proxyUpgrade } from "httpxy";
 import { BaseEnvRunner } from "../../common/base-runner.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 import { resolveRuntimeDep } from "../../common/runtime-deps.ts";
+import { requestIP } from "../../common/client-ip.ts";
 import {
   queryOf,
   restoreInternalQuery,
@@ -255,6 +256,9 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
   constructor(opts: MiniflareEnvRunnerOptions) {
     super({ ...opts, workerEntry: "" });
+    // The wrapper doesn't check the token (yet): workerd's own calls to the
+    // Worker (service bindings, `ctx.exports`) carry none.
+    this._requireToken = false;
     this.#miniflareModule = opts.miniflare;
     this.#miniflareOptions = opts.miniflareOptions || {};
     this.#transformRequest = opts.transformRequest;
@@ -311,11 +315,9 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
   }
 
   override async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-    // Match BaseEnvRunner.fetch: wait with exponential backoff while init is
-    // still in flight (the address is set at the end of #initAsync).
-    for (let i = 0; i < 5 && !this._address && !this.closed; i++) {
-      await new Promise((r) => setTimeout(r, 100 * Math.pow(2, i)));
-    }
+    // Match BaseEnvRunner.fetch: wait while init is still in flight (the
+    // address is set at the end of #initAsync).
+    await this._waitForAddress();
     if (!this.#miniflare || this.closed) {
       return new Response("miniflare env runner is unavailable", { status: 503 });
     }
@@ -333,6 +335,12 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
             referrer: init?.referrer ?? resolved.referrer,
             referrerPolicy: init?.referrerPolicy ?? resolved.referrerPolicy,
           });
+    // Like Cloudflare, set the client IP (`request.ip`) over a client-sent one;
+    // Miniflare would set its own loopback client otherwise.
+    const ip = requestIP(resolved);
+    if (ip) {
+      request.headers.set("cf-connecting-ip", ip);
+    }
     const res = await this.#miniflare.dispatchFetch(request.url, request);
     // workerd returns a Response from a different realm — convert to a standard Response
     // so that `instanceof Response` checks work in the caller's context.
@@ -671,6 +679,7 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
     const userFlags = (this.#miniflareOptions.compatibilityFlags as string[]) || [];
     const wranglerFlags = (wranglerOptions?.compatibilityFlags as string[]) || [];
+    const compatibilityFlags = resolveCompatibilityFlags(wranglerFlags, userFlags);
     const userDirectSockets = (this.#miniflareOptions.unsafeDirectSockets as unknown[]) || [];
     const options: Record<string, unknown> = {
       modules: true,
@@ -696,7 +705,7 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
         ],
         supportedCompatibilityDate,
       ),
-      compatibilityFlags: resolveCompatibilityFlags(wranglerFlags, userFlags),
+      compatibilityFlags,
       // Expose a direct socket so we can proxy WebSocket upgrades via workerd
       unsafeDirectSockets: [{ host: "127.0.0.1", port: 0 }, ...userDirectSockets],
     };
@@ -715,6 +724,18 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
     // Generate in-memory wrapper module with IPC support
     if (entryPath && !options.script && !options.scriptPath) {
+      // The wrapper loads the entry through unsafe eval and uses the legacy
+      // fallback service protocol. Keep that registry when workerd would
+      // otherwise switch defaults, without changing the compatibility date.
+      if (
+        typeof options.compatibilityDate === "string" &&
+        options.compatibilityDate >= "2026-11-17" &&
+        !compatibilityFlags.includes("new_module_registry") &&
+        !compatibilityFlags.includes("legacy_module_registry")
+      ) {
+        options.compatibilityFlags = [...compatibilityFlags, "legacy_module_registry"];
+      }
+
       // A virtual entry is matched like the fallback service matches imports:
       // verbatim (don't resolve "#entry" against cwd), or by path for path keys.
       const entryKey = virtual.keyOf(entryPath) ?? virtual.keyOf(resolve(entryPath));
@@ -1333,6 +1354,10 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
             if (transformed === undefined && contents === undefined) {
               return new Response(null, { status: 404 });
             }
+          }
+          // Like Node's `require()`, ignore a leading BOM (workerd's JSON parser rejects it).
+          if (transformed === undefined && resolvedPath.endsWith(".json")) {
+            return Response.json({ name, json: contents!.replace(/^\uFEFF/, "") });
           }
           // workerd compiles WebAssembly modules only (never bytes at runtime).
           if (transformed === undefined && resolvedPath.endsWith(".wasm")) {

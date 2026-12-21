@@ -3,6 +3,7 @@ import type { WorkerHooks } from "../../types.ts";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
+import { requestIP } from "../../common/client-ip.ts";
 import type { EnvRunnerData, EnvRunnerPluginOption } from "../../common/base-runner.ts";
 import { NodeWorkerEnvRunner } from "../node-worker/runner.ts";
 import { warnIfVercelOidcTokenInvalid } from "./oidc.ts";
@@ -40,16 +41,25 @@ export class VercelEnvRunner extends NodeWorkerEnvRunner {
   }
 
   override async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+    // A relative input only gets a placeholder origin: no deployment URL then.
+    const relative = typeof input === "string" && !URL.canParse(input);
     input = this._resolveFetchInput(input);
     const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
 
     const requestId = generateVercelId();
 
-    // The deployment URL needs the worker address; wait for it like `super.fetch()` does.
-    await this._waitForAddress();
-    if (this._address && this._address.port != null && !headers.has("x-vercel-deployment-url")) {
-      const host = this._address.host || "127.0.0.1";
-      headers.set("x-vercel-deployment-url", `http://${host}:${this._address.port}`);
+    // The origin the request reached (e.g. the dev server), like the public
+    // deployment URL on Vercel. Not the worker's address: the worker only
+    // answers its runner, so the app's own requests there would get a 403.
+    if (!relative && !headers.has("x-vercel-deployment-url")) {
+      try {
+        const { origin } = new URL(input instanceof Request ? input.url : input.toString());
+        if (origin !== "null") {
+          headers.set("x-vercel-deployment-url", origin);
+        }
+      } catch {
+        // Unparsable URL: no deployment URL
+      }
     }
 
     if (!headers.has("x-vercel-id")) {
@@ -59,6 +69,7 @@ export class VercelEnvRunner extends NodeWorkerEnvRunner {
     const clientIp =
       headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       headers.get("x-real-ip") ||
+      requestIP(input) ||
       "127.0.0.1";
 
     if (!headers.has("x-vercel-forwarded-for")) {

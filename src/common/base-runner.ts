@@ -8,6 +8,7 @@ import type {
   WorkerHooks,
 } from "../types.ts";
 
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { proxyFetch, proxyUpgrade } from "httpxy";
 import type { ProxyFetchOptions } from "httpxy";
@@ -28,6 +29,13 @@ import type {
 import { closedBeforeReadyError } from "./errors.ts";
 import { hostEnv } from "./host-env.ts";
 import { LISTEN_DATA_KEY } from "./worker-utils.ts";
+import { CLIENT_IP_DATA_KEY, CLIENT_IP_HEADER, withClientIPHeader } from "./client-ip.ts";
+import {
+  kProxyHeaders,
+  runnerProxyHeaders,
+  SECRET_DATA_KEY,
+  withRunnerHeaders,
+} from "./runner-secret.ts";
 import { PLUGINS_DATA_KEY } from "../plugin/hooks.ts";
 import type { PluginWorkerData } from "../plugin/hooks.ts";
 import { createPluginPipeline, transformVirtualModules } from "../plugin/pipeline.ts";
@@ -109,6 +117,11 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
   protected _transformChannel?: TransformChannelHost;
   // The `listen` option, sent to the worker as `data[LISTEN_DATA_KEY]`.
   protected _listen?: ListenOptions;
+  // Authenticates the client IP header to the worker (`data[CLIENT_IP_DATA_KEY]`).
+  protected _clientIPToken: string = randomUUID();
+  // The worker only answers requests with the token (`data[SECRET_DATA_KEY]`).
+  // Not with `listen`, and unset by runners whose worker doesn't check it.
+  protected _requireToken: boolean;
 
   constructor(opts: {
     name: string;
@@ -136,6 +149,7 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     this._workerEntry = opts.workerEntry;
     this._data = opts.data;
     this._listen = opts.listen;
+    this._requireToken = !opts.listen;
     // Throws for invalid plugins.
     this._plugins = createPluginPipeline(opts.plugins, {
       resolveConditions: () => this._resolveConditions(),
@@ -170,6 +184,14 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     if (signal) {
       init = { ...init, signal };
     }
+    // The worker sees the proxy's loopback socket: pass the client IP on (and
+    // the token, when the worker only answers requests with it).
+    const headers = this._requireToken
+      ? withRunnerHeaders(request, init, this._clientIPToken)
+      : withClientIPHeader(request, init, this._clientIPToken);
+    if (headers) {
+      init = { ...init, headers };
+    }
     try {
       if (this._address.socketPath && "Bun" in globalThis) {
         return await _bunUnixFetch(this._address.socketPath, request, init);
@@ -202,13 +224,21 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
       return;
     }
     const { req, socket, head } = context.node;
+    // The token and the client IP, over the client's headers (a client-sent
+    // client IP is removed).
+    let headers: Record<string, string> | undefined;
+    if (this._requireToken) {
+      delete req.headers[CLIENT_IP_HEADER];
+      headers = runnerProxyHeaders(this._clientIPToken, req.socket?.remoteAddress);
+    }
     try {
       await (this._address.protocol === "https"
         ? proxyUpgrade(_httpsTarget(this._address), req, socket, head, {
             ssl: UNVERIFIED_TLS,
             secure: false,
+            headers,
           })
-        : proxyUpgrade(this._address, req, socket, head));
+        : proxyUpgrade(this._address, req, socket, head, { headers }));
     } catch {
       // The worker may reject the upgrade; `proxyUpgrade` already settled the
       // client socket, so swallow (callers are fire-and-forget).
@@ -348,6 +378,11 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     await this.close();
   }
 
+  /** Headers for a request proxied to the worker outside `fetch()`/`upgrade()`. */
+  [kProxyHeaders](clientIp?: string): Record<string, string> | undefined {
+    return this._requireToken ? runnerProxyHeaders(this._clientIPToken, clientIp) : undefined;
+  }
+
   [Symbol.for("nodejs.util.inspect.custom")]() {
     // eslint-disable-next-line unicorn/no-nested-ternary
     const status = this.closed ? "closed" : this.ready ? "ready" : "pending";
@@ -358,11 +393,27 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
 
   // #region Protected methods
 
-  /** Briefly back off (~3s total) while the worker is still starting. */
-  protected async _waitForAddress() {
-    for (let i = 0; i < 5 && !this._address && !this.closed; i++) {
-      await new Promise((r) => setTimeout(r, 100 * Math.pow(2, i)));
+  /** Wait (up to `timeout`) while the worker is still starting: until its address arrives or the runner closes. */
+  protected async _waitForAddress(timeout = 3100): Promise<void> {
+    if (this._address || this.closed) {
+      return;
     }
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this._messageListeners.delete(onMessage);
+        this._pendingRequests.delete(done);
+        resolve();
+      };
+      const onMessage = () => {
+        if (this._address) {
+          done();
+        }
+      };
+      const timer = setTimeout(done, timeout);
+      this._messageListeners.add(onMessage);
+      this._pendingRequests.add(done);
+    });
   }
 
   /** Placeholder origin for relative inputs; requests go to the worker address regardless. */
@@ -401,7 +452,7 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     if (this._plugins) {
       data = { ...data, ...this._pluginWorkerData("socket") };
     }
-    data = { ...data, ...this._listenWorkerData() };
+    data = { ...data, ...this._serverWorkerData() };
     try {
       this._processData = JSON.stringify(data);
     } catch (error: any) {
@@ -441,9 +492,21 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
     };
   }
 
-  /** Runner data entry for the `listen` option (none without it). */
-  protected _listenWorkerData(): { [LISTEN_DATA_KEY]?: ListenOptions } {
-    return this._listen ? { [LISTEN_DATA_KEY]: this._listen } : {};
+  /**
+   * Runner data entries for the worker server: the client IP token, the same
+   * token when the worker only answers requests with it, and the `listen`
+   * option (none without it).
+   */
+  protected _serverWorkerData(): {
+    [CLIENT_IP_DATA_KEY]: string;
+    [SECRET_DATA_KEY]?: string;
+    [LISTEN_DATA_KEY]?: ListenOptions;
+  } {
+    return {
+      [CLIENT_IP_DATA_KEY]: this._clientIPToken,
+      ...(this._requireToken && { [SECRET_DATA_KEY]: this._clientIPToken }),
+      ...(this._listen && { [LISTEN_DATA_KEY]: this._listen }),
+    };
   }
 
   /**

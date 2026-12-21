@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { resolve, dirname, join } from "node:path";
 import { describe, expect, it, afterEach, beforeAll, afterAll, vi } from "vitest";
 import { toServerOptions, type EnvRunner } from "../src/index.ts";
+import { kProxyHeaders } from "../src/common/runner-secret.ts";
 
 function hasRuntime(cmd: string): boolean {
   try {
@@ -33,6 +34,7 @@ import { NetlifyEnvRunner } from "../src/runners/netlify/runner.ts";
 
 const _dir = dirname(fileURLToPath(import.meta.url));
 const appEntry = resolve(_dir, "./fixtures/app.mjs");
+const ipEntry = resolve(_dir, "./fixtures/app-ip.mjs");
 
 const runners = [
   {
@@ -117,6 +119,37 @@ for (const runnerDef of runners) {
       await waitForReady(runner);
       expect(runner.ready).toBe(true);
       expect(runner.closed).toBe(false);
+    });
+
+    // Worker servers see the runner proxy's loopback socket (unjs/env-runner#113).
+    it("sets `request.ip` to the client IP of a srvx request", async () => {
+      runner = create(opts("client-ip", { data: { entry: ipEntry } }));
+      await waitForReady(runner);
+      const request = new Request("http://localhost/", {
+        headers: { "x-env-runner-client-ip": "forged 203.0.113.9" },
+      });
+      Object.defineProperty(request, "ip", { value: "192.0.2.7" });
+      const body = await (await runner.fetch(request)).json();
+      expect(body.ip).toBe("192.0.2.7");
+      if (name !== "MiniflareEnvRunner" && name !== "SelfEnvRunner") {
+        expect(body.header).toBeNull();
+        expect(body.nodeHeader).toBeNull();
+      }
+    });
+
+    it("ignores a client-sent client IP header", async () => {
+      runner = create(opts("client-ip-forged", { data: { entry: ipEntry } }));
+      await waitForReady(runner);
+      const body = await (
+        await runner.fetch("http://localhost/", {
+          headers: { "x-env-runner-client-ip": "forged 203.0.113.9" },
+        })
+      ).json();
+      expect(body.ip).not.toBe("203.0.113.9");
+      if (name !== "MiniflareEnvRunner" && name !== "SelfEnvRunner") {
+        expect(body.header).toBeNull();
+        expect(body.nodeHeader).toBeNull();
+      }
     });
 
     it("fetches from runner", async () => {
@@ -584,6 +617,8 @@ for (const { name, create, selfRunner } of upgradeRunners) {
             port: address.port,
             path: "/",
             headers: {
+              // The worker only answers its runner.
+              ...(runner as any)[kProxyHeaders](),
               "Sec-WebSocket-Version": "13",
               "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
               Connection: "Upgrade",
@@ -748,6 +783,48 @@ describe("toServerOptions() bun idleTimeout", () => {
   it("keeps Bun's default on a public `listen` address", () => {
     expect(toServerOptions({ fetch }, { port: 3000 }).bun).toBeUndefined();
   });
+});
+
+describe("toServerOptions() node keepAliveTimeout", () => {
+  const fetch = () => new Response("ok");
+
+  it("disables Node's keep-alive timeout behind the proxy unless the entry sets one", () => {
+    expect(toServerOptions({ fetch }).node).toEqual({ keepAliveTimeout: 0 });
+    expect(
+      toServerOptions({ fetch, node: { keepAliveTimeout: 1000, noDelay: true } }).node,
+    ).toEqual({ keepAliveTimeout: 1000, noDelay: true });
+  });
+
+  it("keeps Node's default on a public `listen` address", () => {
+    expect(toServerOptions({ fetch }, { port: 3000 }).node).toBeUndefined();
+  });
+});
+
+// The worker closed connections idle for Node's 5s keep-alive timeout while
+// the host could be reusing them: `ECONNRESET` (nitrojs/nitro#4693).
+describe.concurrent("idle pooled connections", () => {
+  const appClientPortEntry = resolve(_dir, "./fixtures/app-client-port.mjs");
+
+  for (const { name, create, skip } of runners.filter((r) =>
+    ["NodeWorkerEnvRunner", "NodeProcessEnvRunner", "DenoProcessEnvRunner"].includes(r.name),
+  )) {
+    it.skipIf(skip ?? false)(
+      `${name} keeps them open past Node's keep-alive timeout`,
+      { timeout: 30_000 },
+      async () => {
+        const runner = create({ name: "idle", data: { entry: appClientPortEntry } });
+        try {
+          await waitForReady(runner);
+          const port = await (await runner.fetch("/")).text();
+          // Node closes idle connections after `keepAliveTimeout` (5s) plus 1s.
+          await new Promise((resolve) => setTimeout(resolve, 7000));
+          expect(await (await runner.fetch("/")).text()).toBe(port);
+        } finally {
+          await runner.close();
+        }
+      },
+    );
+  }
 });
 
 // Bun's default `idleTimeout` (10s) closed slow responses (nitrojs/nitro#4874).

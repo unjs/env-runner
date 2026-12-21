@@ -6,6 +6,7 @@ Built-in srvx-worker runners (node-worker, node-process, bun-process, deno-proce
 
 - `worker_threads.Worker`; data via `workerData`, IPC via `parentPort`. No `execArgv` option
 - `env: hostEnv()` gives the thread its own `process.env` copy, so worker-side env writes (e.g. vercel's defaults) don't leak to the host
+- When the host has `--input-type` (e.g. `node --input-type=module -e ...`), the worker is an `eval` worker running `import(<entry URL>)`: threads inherit the host's exec arguments, and Node rejects `--input-type` for a file entry point (`ERR_INPUT_TYPE_NOT_ALLOWED`) but not for a dynamic import. Other inherited flags, including V8 flags such as `--max-old-space-size`, keep applying
 
 ## Runner data (node-process, bun-process, deno-process)
 
@@ -60,5 +61,6 @@ Runner option of node-worker, node-process, bun-process and deno-process (vercel
 - `test/runners.test.ts` "reloadModule" (node-worker, node-process, bun-process, deno-process, self): fresh entry content, IPC re-init, and an entry with a relative import whose dependency stays cached
 - `test/runners.test.ts` "runner data" (process runners) — handshake kept out of `ipc.onMessage`/host listeners, data > 128 KiB, serialization errors. `test/virtual.test.ts` serves a 1 MiB virtual module on every runner
 - `test/listen.test.ts` — `listen` on node-worker, node-process, bun-process, deno-process, self: direct and proxied fetch, wildcard → loopback, `PORT` default, WebSocket on the public address, TLS (a self-signed cert from `openssl`, skipped without it), port in use, `shutdown()` order (in-flight `/slow` responds before `ipc.onClose`), `ipc.onClose` with a WebSocket still open, `RunnerManager.shutdown()` (messages reach manager listeners, a `close()` meanwhile), `toServerOptions()` with `listen`, `EnvServer.shutdown()` while starting ; "SelfEnvRunner listen": entry srvx options on the public address and `runner.fetch()`, reload on the public address, `close()` with an open WebSocket; miniflare rejects `listen`
+- `test/input-type.test.ts`: node-worker from a `node --input-type=... -e` parent with module and CommonJS entries, a CommonJS parent, and `--max-old-space-size` still applying in the worker
 - `test/host-env.test.ts` — `hostEnv()` precedence plus `FORCE_COLOR`/`COLUMNS` reaching node-worker/node-process workers
 - `test/orphan.test.ts` — SIGKILLs a supervisor subprocess (node-process, bun-process on Node and Bun hosts, deno-process on a Node host), including mid-import via a slow-import entry with marker files. Probes the worker's **port**, not its pid: a killed-but-unreaped zombie still passes `kill(pid, 0)`

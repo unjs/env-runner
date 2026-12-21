@@ -11,6 +11,9 @@ import {
 } from "./virtual-modules.ts";
 import { PLUGINS_DATA_KEY, registerPluginHooks, servedByPluginHooks } from "../plugin/hooks.ts";
 import { findVirtualPathKey } from "../virtual-loader.ts";
+import { clientIPMiddleware } from "./client-ip.ts";
+
+export { CLIENT_IP_DATA_KEY } from "./client-ip.ts";
 
 export interface AppEntryIPCContext {
   sendMessage: (message: unknown) => void;
@@ -69,10 +72,13 @@ export const RESERVED_RUNTIME_OPTIONS = {
 /**
  * Callers add `fetch` (bound lazily so reloads swap it) and the crossws plugin.
  * `listen`: the runner's `listen` option (`data[LISTEN_DATA_KEY]`).
+ * `clientIPToken`: the runner's client IP token (`data[CLIENT_IP_DATA_KEY]`),
+ * which sets `request.ip` to the client's behind the runner proxy.
  */
 export function toServerOptions(
   entry: AppEntry,
   listen?: ListenOptions,
+  clientIPToken?: string,
 ): Omit<ServerOptions, "fetch"> {
   const {
     fetch: _fetch,
@@ -96,6 +102,10 @@ export function toServerOptions(
       options[runtime] = runtimeOptions;
     }
   }
+  if (clientIPToken) {
+    // First, so the entry's middleware sees the client IP.
+    options.middleware = [clientIPMiddleware(clientIPToken), ...(options.middleware || [])];
+  }
   // The host owns signals (`shutdown()`), also with a public listener.
   if (listen) {
     // `reusePort` isn't worker-owned: the entry's applies unless `listen` sets it.
@@ -113,6 +123,10 @@ export function toServerOptions(
   }
   return {
     ...options,
+    // Node closes keep-alive connections idle for 5s by default. The host
+    // reuses pooled connections and could send a request on one the worker is
+    // closing (`ECONNRESET`, nitrojs/nitro#4693): the host agent owns idle closes.
+    node: { keepAliveTimeout: 0, ...options.node },
     // Bun closes connections idle for 10s by default, also while a slow
     // response (cold SSR) is pending. The host proxy owns client timeouts.
     bun: { idleTimeout: 0, ...options.bun },
