@@ -1,6 +1,35 @@
 # Changelog
 
 
+## v0.3.13
+
+[compare changes](https://github.com/unjs/env-runner/compare/v0.3.12...v0.3.13)
+
+### 🚀 Enhancements
+
+- Public `proxyHeaders()` on runners and `RunnerManager` ([#120](https://github.com/unjs/env-runner/pull/120))
+- `listen.hostname: true` for all interfaces, ignoring `HOST` ([#122](https://github.com/unjs/env-runner/pull/122))
+- **node-worker:** `prewarm` option to pre-start the next worker ([#123](https://github.com/unjs/env-runner/pull/123))
+
+### 🩹 Fixes
+
+- Resume `fetch()` when the worker reports its address ([#109](https://github.com/unjs/env-runner/pull/109))
+- **vite:** Skip `server.fs` checks on the hot channel ([#112](https://github.com/unjs/env-runner/pull/112))
+- **miniflare:** Load `require()` of a `.json` file as a JSON module ([#111](https://github.com/unjs/env-runner/pull/111))
+- **miniflare:** Only answer the runner on the wrapper's IPC path ([#121](https://github.com/unjs/env-runner/pull/121))
+- Proxy unix socket workers with Bun's native fetch on Bun ([#101](https://github.com/unjs/env-runner/pull/101))
+
+### 🏡 Chore
+
+- Update dependencies ([c0d9e98](https://github.com/unjs/env-runner/commit/c0d9e98))
+
+### ❤️ Contributors
+
+- Pooya Parsa ([@pi0](https://github.com/pi0))
+- Pi0x <x@pi0.io>
+- Max <maximogarciamtnez@gmail.com>
+- KinfeMichael Tariku ([@Kinfe123](https://github.com/Kinfe123))
+
 ## v0.3.12
 
 [compare changes](https://github.com/unjs/env-runner/compare/v0.3.11...v0.3.12)
