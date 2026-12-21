@@ -42,18 +42,33 @@ export function withClientIPHeader(
  * has the runner's `token`, and removes the header from every request.
  */
 export function clientIPMiddleware(token: string): ServerMiddleware {
-  const prefix = `${token} `;
   return (request, next) => {
-    const value = request.headers.get(CLIENT_IP_HEADER);
-    if (value !== null) {
-      _removeHeader(request);
-      const ip = value.startsWith(prefix) ? value.slice(prefix.length).trim() : "";
-      if (ip) {
-        Object.defineProperty(request, "ip", { value: ip, enumerable: true, configurable: true });
-      }
-    }
+    applyClientIP(request, token);
     return next();
   };
+}
+
+/**
+ * Set `request.ip` from {@link CLIENT_IP_HEADER} when it has the runner's
+ * `token`, and remove the header (see {@link clientIPMiddleware}).
+ */
+export function applyClientIP(request: ServerRequest, token: string): void {
+  const value = request.headers.get(CLIENT_IP_HEADER);
+  if (value !== null) {
+    _removeHeader(request);
+    const ip = parseClientIP(value, token);
+    if (ip) {
+      Object.defineProperty(request, "ip", { value: ip, enumerable: true, configurable: true });
+    }
+  }
+}
+
+/** The IP of a {@link CLIENT_IP_HEADER} value with the runner's `token`. */
+export function parseClientIP(value: unknown, token: string): string | undefined {
+  const prefix = `${token} `;
+  return typeof value === "string" && value.startsWith(prefix)
+    ? value.slice(prefix.length).trim() || undefined
+    : undefined;
 }
 
 function _removeHeader(request: ServerRequest) {

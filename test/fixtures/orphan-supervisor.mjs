@@ -38,7 +38,9 @@ if (entryName === "app-pid.mjs") {
   await runner.waitForReady();
   const res = await runner.fetch("http://localhost/");
   const workerPid = Number(await res.text());
-  console.log(JSON.stringify({ workerPid, address }));
+  // The worker only answers requests with its runner's secret.
+  const headers = runner[Symbol.for("env-runner.proxyHeaders")]();
+  console.log(JSON.stringify({ workerPid, address, headers }));
 } else {
   console.log(JSON.stringify({ started: true }));
 }

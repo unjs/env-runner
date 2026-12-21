@@ -271,6 +271,14 @@ await runner.close();
 | `VercelEnvRunner`      | Worker thread (Vercel context)  | `workerData` / `parentPort`        |
 | `NetlifyEnvRunner`     | Worker thread (Netlify context) | `workerData` / `parentPort`        |
 
+#### Workers only answer their runner
+
+Behind the proxy, the worker's server listens on a loopback port that other local processes (or a web page using DNS rebinding) could reach too, skipping whatever checks the host's server makes. So the built-in workers only answer their runner: every request and WebSocket upgrade the runner proxies (`runner.fetch()`, `runner.upgrade()`, and the Bun/Deno bridge of `manager.wsSrvxPlugin()`) carries the runner's token (the same per-runner token as the [client IP](#workers)), sent to the worker with the runner data (never in env vars or arguments). The worker answers anything else with `403` and strips the header before the entry's middleware, plugins and `fetch` run. `NodeWorkerEnvRunner`, `NodeProcessEnvRunner`, `BunProcessEnvRunner`, `DenoProcessEnvRunner`, `VercelEnvRunner` and `NetlifyEnvRunner` do this, except with the [`listen`](#public-listener-listen) option (the worker is the public server then). `SelfEnvRunner` has no worker server, and `MiniflareEnvRunner` doesn't check the token yet.
+
+WebSocket upgrades also carry the client's address then: crossws `peer.remoteAddress` on Node.js, `peer.request.ip` on Bun/Deno.
+
+Code that connects to `runner.address` directly gets `403`. A custom worker can check the token the same way with `runnerSecretPlugin(data[SECRET_DATA_KEY])` as its last srvx plugin (`data[SECRET_DATA_KEY]` is only set when the worker must check it).
+
 #### Public listener (`listen`)
 
 By default the worker's server listens on a random loopback port, and the host proxies requests to it (`runner.fetch()`, `manager.wsSrvxPlugin()`). In production, that means two HTTP servers per request. With the `listen` option, the worker's server binds the public address instead, and clients (WebSockets included) reach it directly. The host only supervises it: readiness, `shutdown()`, and restarting it when it crashes (`onClose`). Supported by `NodeWorkerEnvRunner`, `NodeProcessEnvRunner`, `BunProcessEnvRunner`, `DenoProcessEnvRunner` and `SelfEnvRunner`; `MiniflareEnvRunner` closes with an error when it is set.
@@ -1029,7 +1037,7 @@ An instance is only reused by runners with the same virtual module sources. Once
 
 #### Vercel Runner
 
-Simulates a Vercel deployment environment with automatic header injection (`x-vercel-deployment-url`, `x-vercel-forwarded-for`, forwarding headers) and global context.
+Simulates a Vercel deployment environment with automatic header injection (`x-vercel-deployment-url`: the origin of the request, e.g. the dev server; `x-vercel-forwarded-for`, forwarding headers) and global context.
 
 ```ts
 import { VercelEnvRunner } from "env-runner/runners/vercel";
@@ -1220,7 +1228,8 @@ The built-in worker automatically:
 1. Imports your entry module
 2. Starts a [srvx](https://srvx.h3.dev) server on a random loopback port (or the [`listen`](#public-listener-listen) address)
 3. Reports the address back to the runner via IPC
-4. Handles graceful shutdown (`runner.shutdown()`)
+4. Only answers its runner (see [Workers only answer their runner](#workers-only-answer-their-runner))
+5. Handles graceful shutdown (`runner.shutdown()`)
 
 The worker server sees the runner proxy's loopback socket, so `runner.fetch()` passes on the client IP of a srvx request (its `request.ip`, as `RunnerManager`, `EnvServer` and frameworks using srvx give it) and the worker sets `request.ip` to it, before the entry's middleware runs. The IP travels in an `x-env-runner-client-ip` header with a per-runner token: the worker removes the header from every request and ignores one without its runner's token, so a client can't set `request.ip`. `x-forwarded-for` is left as the client sent it. Miniflare sets `cf-connecting-ip` instead; the Vercel and Netlify runners also use the client IP when the request has no `x-forwarded-for` / `x-real-ip`.
 

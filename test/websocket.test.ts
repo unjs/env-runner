@@ -11,6 +11,7 @@ import * as miniflare from "miniflare";
 import type { EnvRunner } from "../src/index.ts";
 import { RunnerManager } from "../src/index.ts";
 import { resolveWSProxyTarget } from "../src/common/ws-proxy.ts";
+import { kProxyHeaders } from "../src/common/runner-secret.ts";
 
 import { NodeWorkerEnvRunner } from "../src/runners/node-worker/runner.ts";
 import { NodeProcessEnvRunner } from "../src/runners/node-process/runner.ts";
@@ -75,7 +76,9 @@ for (const { name, create, skip } of websocketRunners) {
       expect(address).toBeDefined();
 
       const host = address.host || "127.0.0.1";
-      const ws = new WebSocket(`ws://${host}:${address.port}/`);
+      // The worker only answers its runner: connect with its headers.
+      const headers = (runner as any)[kProxyHeaders]();
+      const ws = new WebSocket(`ws://${host}:${address.port}/`, { headers } as any);
 
       const messages: string[] = [];
       const closed = new Promise<void>((resolve) => {

@@ -8,12 +8,21 @@ import { serve } from "srvx";
 import { plugin as wsPlugin } from "crossws/server";
 import { RunnerManager } from "../../src/manager.ts";
 
-// Backend "worker": a crossws echo server (welcome on open, echo:<msg>).
+// The runners' worker secret: the bridge must dial with the runner's headers.
+const SECRET = "bridge-secret";
+
+// Backend "worker": a crossws echo server (welcome on open, echo:<msg>) that,
+// like the built-in workers, refuses upgrades without the secret.
 const backend = serve({
   port: 0,
   hostname: "127.0.0.1",
   plugins: [
     wsPlugin({
+      upgrade: (request) => {
+        if (request.headers.get("x-env-runner-secret") !== SECRET) {
+          return new Response("Forbidden", { status: 403 });
+        }
+      },
       open: (peer) => peer.send("welcome"),
       message: (peer, message) => peer.send(`echo:${message.text()}`),
     }),
@@ -45,6 +54,7 @@ function createRunner(starting = false) {
     offMessage: (listener) => listeners.delete(listener),
     sendMessage() {},
     fetch: async () => new Response("runner"),
+    [Symbol.for("env-runner.proxyHeaders")]: () => ({ "x-env-runner-secret": SECRET }),
     shutdown: () => runner.close(),
     close: async () => {
       runner.retired = runner.closed = true;

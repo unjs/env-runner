@@ -59,6 +59,7 @@ export {
   type AppEntryIPCContext,
 } from "./common/worker-utils.ts";
 export { resolveRuntimeDep, type RuntimeDep } from "./common/runtime-deps.ts";
+export { runnerSecretPlugin, SECRET_DATA_KEY } from "./common/runner-secret.ts";
 export {
   type DenoProcessEnvRunnerData,
   DenoProcessEnvRunner,

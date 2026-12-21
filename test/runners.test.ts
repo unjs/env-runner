@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { resolve, dirname, join } from "node:path";
 import { describe, expect, it, afterEach, beforeAll, afterAll, vi } from "vitest";
 import { toServerOptions, type EnvRunner } from "../src/index.ts";
+import { kProxyHeaders } from "../src/common/runner-secret.ts";
 
 function hasRuntime(cmd: string): boolean {
   try {
@@ -615,6 +616,8 @@ for (const { name, create, selfRunner } of upgradeRunners) {
             port: address.port,
             path: "/",
             headers: {
+              // The worker only answers its runner.
+              ...(runner as any)[kProxyHeaders](),
               "Sec-WebSocket-Version": "13",
               "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
               Connection: "Upgrade",
