@@ -145,6 +145,30 @@ for (const { name, create, skip } of runners) {
       expect(await (await fetch(`http://localhost:${port}/`)).text()).toBe("ok");
     });
 
+    it("listens on all interfaces with `hostname: true`, also when `HOST` is set", async () => {
+      // An address no local interface has: binding it would fail.
+      const previous = process.env.HOST;
+      process.env.HOST = "203.0.113.1";
+      try {
+        runner = create({
+          name: "listen-all",
+          data: { entry: appEntry },
+          listen: { port: 0, hostname: true },
+        });
+        await runner.waitForReady();
+      } finally {
+        if (previous === undefined) {
+          delete process.env.HOST;
+        } else {
+          process.env.HOST = previous;
+        }
+      }
+      const { host, port } = runner.address!;
+      expect(["127.0.0.1", "::1"]).toContain(host);
+      expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("ok");
+      expect(await (await runner.fetch("/")).text()).toBe("ok");
+    });
+
     it("upgrades WebSockets on the public address", async () => {
       runner = create({
         name: "listen-ws",
@@ -289,6 +313,19 @@ describe("toServerOptions() with listen", () => {
     expect(
       toServerOptions({ fetch, port: 1, hostname: "203.0.113.1" }, { port: 3000 }),
     ).toMatchObject({ port: 3000, hostname: undefined, silent: true, gracefulShutdown: false });
+  });
+
+  it("binds all interfaces with `hostname: true`, ignoring `HOST`", () => {
+    const options = toServerOptions(
+      { fetch, node: { host: "::1", ipv6Only: true }, bun: { hostname: "::1" } },
+      { port: 3000, hostname: true },
+    );
+    expect(options.hostname).toBeUndefined();
+    // Set but undefined: spread over srvx's `HOST` fallback.
+    expect(options.node).toStrictEqual({ ipv6Only: true, host: undefined });
+    expect(options.bun).toStrictEqual({ hostname: undefined });
+    expect(options.deno).toStrictEqual({ hostname: undefined });
+    expect(toServerOptions({ fetch }, { port: 3000, hostname: "::" }).node).toBeUndefined();
   });
 
   it("keeps the entry's `reusePort` unless listen sets it", () => {
