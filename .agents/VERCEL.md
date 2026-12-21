@@ -19,7 +19,7 @@ All headers are set only when absent, so caller-provided values win.
 - Request:
   - `x-vercel-deployment-url` — `http://<host>:<port>` of the worker, only once the address is known (a fetch before ready lacks it)
   - `x-vercel-id` — `dev1::<podId>-<ts36>-<hex>`, podId stable per host process (matches `vercel dev`)
-  - Client IP = first `x-forwarded-for` entry, else `x-real-ip`, else `127.0.0.1`; fills `x-vercel-forwarded-for`, `x-forwarded-for`, `x-real-ip`
+  - Client IP = first `x-forwarded-for` entry, else `x-real-ip`, else the request's `ip` (srvx), else `127.0.0.1`; fills `x-vercel-forwarded-for`, `x-forwarded-for`, `x-real-ip`
   - `x-forwarded-proto` from the URL, `x-forwarded-host` from `host` header or URL
 - Response: `server: Vercel`, `x-vercel-id` (same id as the request), `x-vercel-cache: MISS`
 

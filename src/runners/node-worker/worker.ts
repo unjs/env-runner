@@ -12,6 +12,7 @@ import {
   registerWorkerHooks,
   shutdownWorker,
   LISTEN_DATA_KEY,
+  CLIENT_IP_DATA_KEY,
   type AppEntry,
 } from "../../common/worker-utils.ts";
 import { handleUpdateVirtualModules } from "../../common/virtual-modules.ts";
@@ -29,7 +30,7 @@ try {
   // The entry's own srvx options are forwarded, so `serve()` can throw on a
   // bad option — keep it inside the init-error path for an actionable message.
   server = serve({
-    ...toServerOptions(entry, data[LISTEN_DATA_KEY]),
+    ...toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY]),
     fetch: (request) => entry.fetch(request),
     plugins: [...(entry.plugins || []), ...(entry.websocket ? [wsPlugin(entry.websocket)] : [])],
   });
