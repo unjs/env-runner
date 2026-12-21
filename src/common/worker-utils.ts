@@ -123,6 +123,10 @@ export function toServerOptions(
   }
   return {
     ...options,
+    // Node closes keep-alive connections idle for 5s by default. The host
+    // reuses pooled connections and could send a request on one the worker is
+    // closing (`ECONNRESET`, nitrojs/nitro#4693): the host agent owns idle closes.
+    node: { keepAliveTimeout: 0, ...options.node },
     // Bun closes connections idle for 10s by default, also while a slow
     // response (cold SSR) is pending. The host proxy owns client timeouts.
     bun: { idleTimeout: 0, ...options.bun },

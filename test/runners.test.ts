@@ -784,6 +784,48 @@ describe("toServerOptions() bun idleTimeout", () => {
   });
 });
 
+describe("toServerOptions() node keepAliveTimeout", () => {
+  const fetch = () => new Response("ok");
+
+  it("disables Node's keep-alive timeout behind the proxy unless the entry sets one", () => {
+    expect(toServerOptions({ fetch }).node).toEqual({ keepAliveTimeout: 0 });
+    expect(
+      toServerOptions({ fetch, node: { keepAliveTimeout: 1000, noDelay: true } }).node,
+    ).toEqual({ keepAliveTimeout: 1000, noDelay: true });
+  });
+
+  it("keeps Node's default on a public `listen` address", () => {
+    expect(toServerOptions({ fetch }, { port: 3000 }).node).toBeUndefined();
+  });
+});
+
+// The worker closed connections idle for Node's 5s keep-alive timeout while
+// the host could be reusing them: `ECONNRESET` (nitrojs/nitro#4693).
+describe.concurrent("idle pooled connections", () => {
+  const appClientPortEntry = resolve(_dir, "./fixtures/app-client-port.mjs");
+
+  for (const { name, create, skip } of runners.filter((r) =>
+    ["NodeWorkerEnvRunner", "NodeProcessEnvRunner", "DenoProcessEnvRunner"].includes(r.name),
+  )) {
+    it.skipIf(skip ?? false)(
+      `${name} keeps them open past Node's keep-alive timeout`,
+      { timeout: 30_000 },
+      async () => {
+        const runner = create({ name: "idle", data: { entry: appClientPortEntry } });
+        try {
+          await waitForReady(runner);
+          const port = await (await runner.fetch("/")).text();
+          // Node closes idle connections after `keepAliveTimeout` (5s) plus 1s.
+          await new Promise((resolve) => setTimeout(resolve, 7000));
+          expect(await (await runner.fetch("/")).text()).toBe(port);
+        } finally {
+          await runner.close();
+        }
+      },
+    );
+  }
+});
+
 // Bun's default `idleTimeout` (10s) closed slow responses (nitrojs/nitro#4874).
 describe.skipIf(!hasBun)("BunProcessEnvRunner slow response", () => {
   const appSlowResponseEntry = resolve(_dir, "./fixtures/app-slow-response.mjs");
