@@ -1560,7 +1560,10 @@ describe("wrangler config loading", () => {
       "still defaults to `nodejs_compat`",
       async () => {
         const mfOptions = await startRunner({
-          miniflareOptions: { compatibilityFlags: ["global_fetch_strictly_public"] },
+          miniflareOptions: {
+            compatibilityDate: "2024-09-23",
+            compatibilityFlags: ["global_fetch_strictly_public"],
+          },
         });
         expect(mfOptions.compatibilityFlags).toEqual([
           "nodejs_compat",
