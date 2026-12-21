@@ -296,7 +296,7 @@ const start = () =>
       data: { entry: "./server.ts" },
       listen: {
         port: 3000, // default: `PORT`, then 3000 (`0`: a free port)
-        // hostname: "localhost", // default: `HOST`, then all interfaces
+        // hostname: "localhost", // default: `HOST`, then all interfaces (`true`: all interfaces, ignoring `HOST`)
         // tls: { cert: "./cert.pem", key: "./key.pem" }, // PEM contents or paths: HTTPS
         // reusePort: true,
         // silent: false, // print the listening address from the worker
@@ -315,7 +315,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 ```
 
-The options are the srvx ones of the same names (the entry's own listener options stay ignored; its `reusePort` applies unless `listen` sets it). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
+The options are the srvx ones of the same names (the entry's own listener options stay ignored; its `reusePort` applies unless `listen` sets it). An unset `hostname` falls back to the `HOST` env var; `hostname: true` listens on all interfaces even when `HOST` is set (for a `--host` flag without a value), with the runtime's own default (`::` on Node.js when IPv6 is available, else `0.0.0.0`). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
 
 `SelfEnvRunner` starts the server in the host process instead, with the same options: no worker startup and no round trips (to the worker, or for plugin hooks). The entry's srvx options (`middleware`, `plugins`, `error`, `trustProxy`, ...) then also apply to `runner.fetch()`, which calls the server's handler directly, and `reloadModule()` swaps the `fetch` it serves (as on the other runners, the other options are read once at start). `shutdown()` stops accepting connections and waits for in-flight requests (for half the timeout at most) before `ipc.onClose`; `close()` also drops open connections, WebSockets included.
 

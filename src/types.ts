@@ -53,8 +53,11 @@ export type WorkerAddress =
 export interface ListenOptions {
   /** Port (default: the `PORT` env var, else `3000`); `0` picks a free one. */
   port?: number | string;
-  /** Hostname (default: the `HOST` env var, else all interfaces). */
-  hostname?: string;
+  /**
+   * Hostname (default: the `HOST` env var, else all interfaces). `true`: all
+   * interfaces, also when `HOST` is set.
+   */
+  hostname?: string | true;
   /** `https` when `tls` has a `cert` and `key` (default). */
   protocol?: "http" | "https";
   /** PEM contents or file paths. */

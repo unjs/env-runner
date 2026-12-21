@@ -112,8 +112,17 @@ export function toServerOptions(
     const { port, hostname, protocol, tls, reusePort = options.reusePort, silent = true } = listen;
     return {
       ...options,
+      // `hostname: true`: all interfaces, also when `HOST` is set. srvx falls
+      // back to `HOST` for an unset hostname, but spreads the runtime options
+      // over it: an unset host there is the runtime's own default (all
+      // interfaces). `::` would fail without IPv6, `""` on Deno.
+      ...(hostname === true && {
+        node: { ...options.node, host: undefined },
+        bun: { ...options.bun, hostname: undefined },
+        deno: { ...options.deno, hostname: undefined },
+      }),
       port,
-      hostname,
+      hostname: hostname === true ? undefined : hostname,
       protocol,
       tls,
       reusePort,
