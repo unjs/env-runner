@@ -31,7 +31,13 @@ import {
   virtualModuleFormat,
 } from "../../virtual-loader.ts";
 import type { ResolvedVirtualModule, VirtualModule } from "../../virtual-loader.ts";
-import { generateWrapper, IPC_BINDING, UNSAFE_EVAL_BINDING } from "./wrapper.ts";
+import {
+  generateWrapper,
+  IPC_BINDING,
+  IPC_TOKEN_BINDING,
+  IPC_TOKEN_HEADER,
+  UNSAFE_EVAL_BINDING,
+} from "./wrapper.ts";
 import { isPlainObject, loadWranglerConfig } from "./wrangler.ts";
 import { declaredWorkerExports, isWorkerExportType, localClassName } from "./exports.ts";
 import type { WorkerExportType } from "./exports.ts";
@@ -221,6 +227,8 @@ interface MiniflareCacheEntry {
   // Receiver of the instance's `__ENV_RUNNER_IPC` binding; retargeted to the
   // runner that attaches last (like the IPC WebSocket).
   ipc: { runner: MiniflareEnvRunner };
+  // The wrapper's IPC token (`__ENV_RUNNER_IPC_TOKEN`), adopted with the instance.
+  ipcToken: string;
   workerExports?: MiniflareWorkerExports;
 }
 
@@ -253,11 +261,13 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
   #compatibilityDate?: string;
   #wranglerModule?: RuntimeDep<WranglerModule>;
   #miniflareModule?: RuntimeDep<MiniflareModule>;
+  // Sent on the wrapper's IPC requests (the instance's, when adopted from the cache).
+  #ipcToken: string = this._clientIPToken;
 
   constructor(opts: MiniflareEnvRunnerOptions) {
     super({ ...opts, workerEntry: "" });
-    // The wrapper doesn't check the token (yet): workerd's own calls to the
-    // Worker (service bindings, `ctx.exports`) carry none.
+    // The wrapper only checks the token on its IPC path: workerd's own calls
+    // to the Worker (service bindings, `ctx.exports`) carry none.
     this._requireToken = false;
     this.#miniflareModule = opts.miniflare;
     this.#miniflareOptions = opts.miniflareOptions || {};
@@ -510,7 +520,9 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
    * ECONNRESET on Windows). Returns the export types the wrapper reports.
    */
   async #loadEntry(): Promise<unknown> {
-    const loadRes = await this.#miniflare.dispatchFetch("http://localhost" + IPC_PATH);
+    const loadRes = await this.#miniflare.dispatchFetch("http://localhost" + IPC_PATH, {
+      headers: { [IPC_TOKEN_HEADER]: this.#ipcToken },
+    });
     const loadBody = await loadRes.text().catch(() => "");
     if (!loadRes.ok) {
       throw new Error(`Failed to establish WebSocket IPC channel (${loadRes.status}: ${loadBody})`);
@@ -869,6 +881,12 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
       // Enable unsafeEval for hot-reload support (re-import entry without restart)
       options.unsafeEvalBinding = UNSAFE_EVAL_BINDING;
+
+      // The wrapper's IPC path only answers requests with this token.
+      options.bindings = {
+        ...(isPlainObject(options.bindings) ? options.bindings : {}),
+        [IPC_TOKEN_BINDING]: this.#ipcToken,
+      };
 
       // workerd forbids using the IPC WebSocket from another request context,
       // so worker messages go through this binding once a request was seen.
@@ -1412,6 +1430,7 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
         cached.refCount++;
         this.#cacheEntry = cached;
         cached.ipc.runner = this;
+        this.#ipcToken = cached.ipcToken;
         // Adopt the state the live fallback service closes over.
         this.#virtual = cached.virtual;
         this.#workerExports = cached.workerExports;
@@ -1427,6 +1446,7 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
           refCount: 1,
           virtual,
           ipc,
+          ipcToken: this.#ipcToken,
           workerExports: this.#workerExports,
         };
         _miniflareCache.set(this.#cacheKey, this.#cacheEntry);
@@ -1492,7 +1512,7 @@ export class MiniflareEnvRunner extends BaseEnvRunner {
 
     // Establish persistent WebSocket connection for IPC
     const initRes = await this.#miniflare.dispatchFetch("http://localhost" + IPC_PATH, {
-      headers: { upgrade: "websocket" },
+      headers: { upgrade: "websocket", [IPC_TOKEN_HEADER]: this.#ipcToken },
     });
     const ws = initRes.webSocket;
     if (!ws) {

@@ -174,6 +174,50 @@ describe("MiniflareEnvRunner (srvx cloudflare context)", () => {
   });
 });
 
+describe("MiniflareEnvRunner (IPC token)", () => {
+  let runner: EnvRunner | undefined;
+
+  afterEach(async () => {
+    await runner?.close();
+    runner = undefined;
+  });
+
+  it("only answers the runner on the wrapper's IPC path", async () => {
+    runner = new MiniflareEnvRunner({
+      miniflare,
+      name: "test-ipc-token",
+      data: { entry: workerDoEntry },
+      miniflareOptions: { durableObjects: { COUNTER: "Counter" } },
+    });
+    await waitForReady(runner);
+
+    // workerd's direct socket answers any local process.
+    const { host, port } = runner.address!;
+    const ipcURL = `http://${host}:${port}/__env_runner_ipc`;
+    for (const headers of [{}, { "x-env-runner-secret": "wrong" }] as Record<string, string>[]) {
+      const res = await fetch(ipcURL, { headers });
+      expect(res.status).toBe(403);
+    }
+    // Nor can it take over the IPC WebSocket.
+    const ws = new WebSocket(ipcURL.replace("http:", "ws:"));
+    const opened = await new Promise<boolean>((resolve) => {
+      ws.addEventListener("open", () => resolve(true));
+      ws.addEventListener("error", () => resolve(false));
+    });
+    ws.close();
+    expect(opened).toBe(false);
+
+    // The runner's IPC channel is still its own.
+    const reply = new Promise<unknown>((resolve) => {
+      runner!.onMessage((msg: any) => {
+        if (msg?.type === "echo-reply") resolve(msg);
+      });
+    });
+    runner.sendMessage({ type: "echo", data: "token" });
+    expect(await reply).toEqual({ type: "echo-reply", data: "token" });
+  });
+});
+
 describe("MiniflareEnvRunner (IPC across requests)", () => {
   let runner: EnvRunner | undefined;
 

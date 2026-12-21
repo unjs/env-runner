@@ -10,6 +10,15 @@ export const IPC_BINDING = "__ENV_RUNNER_IPC";
 export const UNSAFE_EVAL_BINDING = "__ENV_RUNNER_UNSAFE_EVAL__";
 
 /**
+ * Text binding with the token the runner sends (`x-env-runner-secret`) on the
+ * wrapper's IPC requests: workerd's sockets answer any local process.
+ */
+export const IPC_TOKEN_BINDING = "__ENV_RUNNER_IPC_TOKEN";
+
+/** Request header carrying the IPC token (same as the worker secret header). */
+export const IPC_TOKEN_HEADER = "x-env-runner-secret";
+
+/**
  * Wrapper module around the user entry. Requests are handled like
  * `srvx/cloudflare`; `fetch` also receives `(request, env, ctx)`. IPC uses a
  * persistent WebSocket pair, plus `__ENV_RUNNER_IPC` for worker → host messages
@@ -80,6 +89,8 @@ ${workerExports}
 const __IPC_PATH = "${IPC_PATH}";
 const __IPC_BINDING = "${IPC_BINDING}";
 const __UNSAFE_EVAL_BINDING = "${UNSAFE_EVAL_BINDING}";
+const __IPC_TOKEN_BINDING = "${IPC_TOKEN_BINDING}";
+const __IPC_TOKEN_HEADER = "${IPC_TOKEN_HEADER}";
 const __entryPath = ${JSON.stringify(entryPath)};
 const __crosswsServerPath = ${JSON.stringify(opts?.crosswsServer || "crossws/server")};
 const __crosswsCloudflare = ${JSON.stringify(crossws)};
@@ -105,6 +116,7 @@ function __userEnv(env) {
     userEnv = { ...env };
     delete userEnv[__IPC_BINDING];
     delete userEnv[__UNSAFE_EVAL_BINDING];
+    delete userEnv[__IPC_TOKEN_BINDING];
     __userEnvs.set(env, userEnv);
   }
   return userEnv;
@@ -234,6 +246,21 @@ function __errorLocation(e) {
   return location ? " (at " + location + ")" : "";
 }
 
+// Whether an IPC request comes from the runner: its token, compared in
+// constant time (no Node.js built-ins, which need \`nodejs_compat\`).
+function __isRunner(request, env) {
+  const expected = env[__IPC_TOKEN_BINDING];
+  const actual = request.headers.get(__IPC_TOKEN_HEADER);
+  if (typeof expected !== "string" || !expected || typeof actual !== "string" || actual.length !== expected.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 function __sendMessage(message) {
   const payload = JSON.stringify(message);
   const env = __ipcEnv;
@@ -321,6 +348,11 @@ export default {
     // IPC: a plain request loads the entry (its export types, or a 500 with the
     // error), then the WebSocket upgrade opens the channel.
     if (url.pathname === __IPC_PATH) {
+      // workerd's sockets answer any local process: only the runner may
+      // load the entry or open (and take over) the IPC channel.
+      if (!__isRunner(request, env)) {
+        return new Response("Forbidden", { status: 403 });
+      }
       try {
         await __ensureEntry(env);
       } catch (e) {
