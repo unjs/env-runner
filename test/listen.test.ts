@@ -145,6 +145,14 @@ for (const { name, create, skip } of runners) {
       expect(await (await fetch(`http://localhost:${port}/`)).text()).toBe("ok");
     });
 
+    it("listens on all interfaces with an empty `HOST`", async () => {
+      await withEnv({ HOST: "" }, async () => {
+        runner = create({ name: "listen-empty", data: { entry: appEntry }, listen: { port: 0 } });
+        await runner!.waitForReady();
+      });
+      expect(await (await fetch(`http://127.0.0.1:${runner!.address!.port}/`)).text()).toBe("ok");
+    });
+
     it("listens on all interfaces with `hostname: true`, also when `HOST` is set", async () => {
       // An address no local interface has: binding it would fail.
       const previous = process.env.HOST;
@@ -169,7 +177,7 @@ for (const { name, create, skip } of runners) {
       expect(await (await runner.fetch("/")).text()).toBe("ok");
     });
 
-    it("uses the entry's `port` with `entryOptions`, after `listen` and `PORT`", async () => {
+    it("uses the entry's `port` with `entryOptions`, after `listen` and before `PORT`", async () => {
       const [entryPort, envPort] = [await freePort(), await freePort()];
       // A file: Vitest would resolve a virtual entry of the self runner itself.
       const dir = mkdtempSync(join(tmpdir(), "env-runner-entry-options-"));
@@ -196,7 +204,12 @@ for (const { name, create, skip } of runners) {
         port: entryPort,
       });
       expect(await (await fetch(`http://127.0.0.1:${entryPort}/`)).text()).toBe("ok");
-      expect((await start({ entryOptions: true }, { PORT: String(envPort) })).port).toBe(envPort);
+      expect((await start({ entryOptions: true }, { PORT: String(envPort) })).port).toBe(entryPort);
+      // Empty env vars count as unset.
+      expect(await start({ entryOptions: true }, { PORT: "", HOST: "" })).toMatchObject({
+        host: "127.0.0.1",
+        port: entryPort,
+      });
       const { port } = await start({ entryOptions: true, port: 0 }, { PORT: String(envPort) });
       expect([0, entryPort, envPort]).not.toContain(port);
       expect((await start({}, { PORT: String(envPort) })).port).toBe(envPort);
@@ -361,6 +374,17 @@ describe("toServerOptions() with listen", () => {
     expect(toServerOptions({ fetch }, { port: 3000, hostname: "::" }).node).toBeUndefined();
   });
 
+  it("treats an empty `PORT` as unset", () => {
+    withEnv({ PORT: "" }, () => {
+      expect(toServerOptions({ fetch }, {}).port).toBe(3000);
+      expect(toServerOptions({ fetch }, { port: "" }).port).toBe(3000);
+      expect(toServerOptions({ fetch }, { port: 0 }).port).toBe(0);
+    });
+    withEnv({ PORT: "4000" }, () => {
+      expect(toServerOptions({ fetch }, { port: "" }).port).toBe("4000");
+    });
+  });
+
   it("keeps the entry's `reusePort` unless listen sets it", () => {
     expect(toServerOptions({ fetch, reusePort: true }, { port: 3000 }).reusePort).toBe(true);
     expect(
@@ -404,12 +428,16 @@ describe("toServerOptions() with listen.entryOptions", () => {
     expect(options).not.toHaveProperty("entryOptions");
   });
 
-  it("prefers `listen`, then `PORT`/`HOST`", () => {
+  it("prefers `listen`, then the entry over `PORT`/`HOST`", () => {
     const env = { PORT: "0", HOST: "::1" };
     expect(resolveOptions({ entryOptions: true }, env)).toMatchObject({
-      port: "0",
-      hostname: "::1",
+      port: 8080,
+      hostname: "127.0.0.1",
     });
+    // Only the env sets them (`HOST` is read by srvx).
+    expect(
+      resolveOptions({ entryOptions: true }, env, { port: undefined, hostname: undefined }),
+    ).toMatchObject({ port: "0", hostname: undefined });
     const tls = { cert: "cert", key: "key" };
     expect(
       resolveOptions(
@@ -429,7 +457,7 @@ describe("toServerOptions() with listen.entryOptions", () => {
   it("ignores the entry's options by default, and without `listen`", () => {
     const options = resolveOptions({});
     expect(options).toMatchObject({
-      port: undefined,
+      port: 3000,
       hostname: undefined,
       protocol: undefined,
       tls: undefined,

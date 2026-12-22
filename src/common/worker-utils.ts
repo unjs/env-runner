@@ -123,7 +123,11 @@ export function toServerOptions(
   // The host owns signals (`shutdown()`), also with a public listener.
   if (listen) {
     // `reusePort` isn't worker-owned: the entry's applies unless `listen` sets it.
-    const { port, hostname, protocol, tls, reusePort = options.reusePort, silent = true } = listen;
+    const { protocol, tls, reusePort = options.reusePort, silent = true } = listen;
+    // Empty env vars (`PORT=`) count as unset: srvx throws for an empty port,
+    // and Deno for an empty hostname.
+    const port = _emptyAsUnset(listen.port) ?? (process.env.PORT || 3000);
+    const hostname = listen.hostname ?? (process.env.HOST === "" ? true : undefined);
     return {
       ...options,
       // `hostname: true`: all interfaces, also when `HOST` is set. srvx falls
@@ -161,20 +165,24 @@ export function toServerOptions(
 }
 
 /**
- * `listen.entryOptions`: `listen`, then `PORT`/`HOST`, then the entry's options
- * (srvx itself reads the env vars last).
+ * `listen.entryOptions`: `listen`, then the entry's options (then `PORT`/`HOST`,
+ * which are less explicit).
  */
 function withEntryListenOptions(entry: AppEntry, listen: ListenOptions): ListenOptions {
   return {
     ...listen,
-    port: listen.port ?? process.env.PORT ?? entry.port,
-    hostname: listen.hostname ?? process.env.HOST ?? entry.hostname,
+    port: _emptyAsUnset(listen.port) ?? entry.port,
+    hostname: listen.hostname ?? entry.hostname,
     // The entry's `protocol` belongs to its own `tls`: `http` would turn off
     // the `tls` of `listen`.
     protocol: listen.protocol ?? (listen.tls ? undefined : entry.protocol),
     tls: listen.tls ?? entry.tls,
     silent: listen.silent ?? entry.silent,
   };
+}
+
+function _emptyAsUnset<T>(value: T): T | undefined {
+  return value === "" ? undefined : value;
 }
 
 /**

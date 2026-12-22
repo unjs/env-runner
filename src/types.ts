@@ -68,9 +68,9 @@ export interface ListenOptions {
   silent?: boolean;
   /**
    * Use the listener options exported by the entry (`port`, `hostname`,
-   * `protocol`, `tls`, `silent`, `node.http2: false`) where neither this object
-   * nor the `PORT`/`HOST` env vars set them (default `false`: ignored). Read
-   * once at start, not on `reloadModule()`.
+   * `protocol`, `tls`, `silent`, `node.http2: false`) where this object doesn't
+   * set them, before the `PORT`/`HOST` env vars (default `false`: ignored).
+   * Read once at start, not on `reloadModule()`.
    */
   entryOptions?: boolean;
 }

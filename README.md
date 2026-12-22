@@ -334,17 +334,17 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 ```
 
-The options are the srvx ones of the same names (the entry's own listener options stay ignored without `entryOptions`; its `reusePort` applies unless `listen` sets it). An unset `hostname` falls back to the `HOST` env var; `hostname: true` listens on all interfaces even when `HOST` is set (for a `--host` flag without a value), with the runtime's own default (`::` on Node.js when IPv6 is available, else `0.0.0.0`). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
+The options are the srvx ones of the same names (the entry's own listener options stay ignored without `entryOptions`; its `reusePort` applies unless `listen` sets it). An unset `hostname` falls back to the `HOST` env var, an unset `port` to `PORT` (empty ones, like `PORT=`, count as unset); `hostname: true` listens on all interfaces even when `HOST` is set (for a `--host` flag without a value), with the runtime's own default (`::` on Node.js when IPv6 is available, else `0.0.0.0`). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
 
-With `entryOptions: true`, the listener options the entry exports apply where nothing else sets them, so a computed `port` works without evaluating the entry in the host:
+With `entryOptions: true`, the listener options the entry exports apply where `listen` doesn't set them, before the `PORT`/`HOST` env vars, so a computed `port` works without evaluating the entry in the host:
 
 ```ts
 // server.ts
 export default { port: Number(process.env.APP_PORT) || 8080, fetch: () => new Response("ok") };
 ```
 
-- `port`: `listen.port`, then `PORT`, then the entry's, then 3000. `0` (a free port) counts as set
-- `hostname`: `listen.hostname` (`true` included), then `HOST`, then the entry's, then all interfaces
+- `port`: `listen.port`, then the entry's, then `PORT`, then 3000. `0` (a free port) counts as set
+- `hostname`: `listen.hostname` (`true` included), then the entry's, then `HOST`, then all interfaces
 - `tls`, `protocol`, `silent`: `listen`'s, then the entry's (its `protocol` is ignored when `listen.tls` is set). `node.http2: false` of the entry applies too
 - Unix sockets (`node.path`, `bun.unix`, `deno.path`) and the other listener options nested in `node`/`bun`/`deno` stay ignored
 
