@@ -66,6 +66,13 @@ export interface ListenOptions {
   reusePort?: boolean;
   /** `false` prints the listening address from the worker (default `true`). */
   silent?: boolean;
+  /**
+   * Use the listener options exported by the entry (`port`, `hostname`,
+   * `protocol`, `tls`, `silent`, `node.http2: false`) where this object doesn't
+   * set them, before the `PORT`/`HOST` env vars (default `false`: ignored).
+   * Read once at start, not on `reloadModule()`.
+   */
+  entryOptions?: boolean;
 }
 
 /** Lifecycle hooks for observing runner state changes. */

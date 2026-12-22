@@ -5,9 +5,9 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import * as miniflare from "miniflare";
-import type { EnvRunner } from "../src/index.ts";
+import type { EnvRunner, ListenOptions } from "../src/index.ts";
 import { EnvServer, RunnerManager, toServerOptions } from "../src/index.ts";
 import { NodeWorkerEnvRunner } from "../src/runners/node-worker/runner.ts";
 import { NodeProcessEnvRunner } from "../src/runners/node-process/runner.ts";
@@ -145,6 +145,31 @@ for (const { name, create, skip } of runners) {
       expect(await (await fetch(`http://localhost:${port}/`)).text()).toBe("ok");
     });
 
+    it("starts with an empty `HOST`, and with an empty entry `hostname`", async () => {
+      await withEnv({ HOST: "" }, async () => {
+        const dir = mkdtempSync(join(tmpdir(), "env-runner-empty-host-"));
+        onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+        const emptyEntry = join(dir, "app.mjs");
+        writeFileSync(
+          emptyEntry,
+          `export default { hostname: "", fetch: () => new Response("ok") };`,
+        );
+        for (const [entry, entryOptions] of [
+          [appEntry, false],
+          [emptyEntry, true],
+        ] as const) {
+          await runner?.close();
+          runner = create({
+            name: "listen-empty",
+            data: { entry },
+            listen: { port: 0, entryOptions },
+          });
+          await runner!.waitForReady();
+          expect(await (await runner!.fetch("/")).text()).toBe("ok");
+        }
+      });
+    });
+
     it("listens on all interfaces with `hostname: true`, also when `HOST` is set", async () => {
       // An address no local interface has: binding it would fail.
       const previous = process.env.HOST;
@@ -167,6 +192,39 @@ for (const { name, create, skip } of runners) {
       expect(["127.0.0.1", "::1"]).toContain(host);
       expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("ok");
       expect(await (await runner.fetch("/")).text()).toBe("ok");
+    });
+
+    it("uses the entry's `port` with `entryOptions`, after `listen` and before `PORT`", async () => {
+      const [entryPort, envPort] = [await freePort(), await freePort()];
+      // A file: Vitest would resolve a virtual entry of the self runner itself.
+      const dir = mkdtempSync(join(tmpdir(), "env-runner-entry-options-"));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const data = { entry: join(dir, "app.mjs") };
+      writeFileSync(
+        data.entry,
+        `export default {
+          port: Number("${entryPort}"),
+          hostname: "127.0.0.1",
+          fetch: () => new Response("ok"),
+        };`,
+      );
+      const start = async (listen: object, env: Record<string, string | undefined>) => {
+        await runner?.close();
+        await withEnv({ PORT: undefined, HOST: undefined, ...env }, async () => {
+          runner = create({ name: "listen-entry-options", data, listen });
+          await runner!.waitForReady();
+        });
+        return runner!.address!;
+      };
+      expect(await start({ entryOptions: true }, {})).toMatchObject({
+        host: "127.0.0.1",
+        port: entryPort,
+      });
+      expect(await (await fetch(`http://127.0.0.1:${entryPort}/`)).text()).toBe("ok");
+      expect((await start({ entryOptions: true }, { PORT: String(envPort) })).port).toBe(entryPort);
+      const { port } = await start({ entryOptions: true, port: 0 }, { PORT: String(envPort) });
+      expect([0, entryPort, envPort]).not.toContain(port);
+      expect((await start({}, { PORT: String(envPort) })).port).toBe(envPort);
     });
 
     it("upgrades WebSockets on the public address", async () => {
@@ -328,11 +386,139 @@ describe("toServerOptions() with listen", () => {
     expect(toServerOptions({ fetch }, { port: 3000, hostname: "::" }).node).toBeUndefined();
   });
 
+  it("treats an empty `PORT` as unset", () => {
+    withEnv({ PORT: "" }, () => {
+      expect(toServerOptions({ fetch }, {}).port).toBe(3000);
+      expect(toServerOptions({ fetch }, { port: "" }).port).toBe(3000);
+      expect(toServerOptions({ fetch }, { port: 0 }).port).toBe(0);
+    });
+    withEnv({ PORT: "4000" }, () => {
+      expect(toServerOptions({ fetch }, { port: "" }).port).toBe("4000");
+    });
+  });
+
+  it("binds all interfaces with an empty `HOST` or `hostname`", () => {
+    const allInterfaces = { hostname: undefined, node: { host: undefined } };
+    withEnv({ HOST: "" }, () => {
+      const options = toServerOptions({ fetch }, { port: 0 });
+      expect(options).toMatchObject(allInterfaces);
+      expect(options.node).toHaveProperty("host");
+      expect(toServerOptions({ fetch }, { port: 0, hostname: "::1" }).hostname).toBe("::1");
+    });
+    withEnv({ HOST: "127.0.0.1" }, () => {
+      const options = toServerOptions({ fetch }, { port: 0, hostname: "" });
+      expect(options).toMatchObject(allInterfaces);
+      expect(options.node).toHaveProperty("host");
+    });
+  });
+
+  it("ignores the entry's `node.fd` and `node.handle`", () => {
+    const node = { fd: 3, handle: {}, ipv6Only: true } as any;
+    expect(toServerOptions({ fetch, node }, { port: 0 }).node).toStrictEqual({ ipv6Only: true });
+    expect(toServerOptions({ fetch, node }).node).toStrictEqual({
+      ipv6Only: true,
+      keepAliveTimeout: 0,
+    });
+  });
+
   it("keeps the entry's `reusePort` unless listen sets it", () => {
     expect(toServerOptions({ fetch, reusePort: true }, { port: 3000 }).reusePort).toBe(true);
     expect(
       toServerOptions({ fetch, reusePort: true }, { port: 3000, reusePort: false }).reusePort,
     ).toBe(false);
+  });
+});
+
+describe("toServerOptions() with listen.entryOptions", () => {
+  const fetch = () => new Response("ok");
+  const entry = {
+    fetch,
+    port: 8080,
+    hostname: "127.0.0.1",
+    protocol: "http" as const,
+    tls: { cert: "entry-cert", key: "entry-key" },
+    silent: false,
+    node: { http2: false, path: "/tmp/entry.sock", port: 1 },
+  };
+  const resolveOptions = (
+    listen?: ListenOptions,
+    env: Record<string, string | undefined> = {},
+    overrides: object = {},
+  ) =>
+    withEnv({ PORT: undefined, HOST: undefined, ...env }, () =>
+      toServerOptions({ ...entry, ...overrides }, listen),
+    );
+
+  it("falls back to the entry's options", () => {
+    const options = resolveOptions({ entryOptions: true });
+    expect(options).toMatchObject({
+      port: 8080,
+      hostname: "127.0.0.1",
+      protocol: "http",
+      tls: entry.tls,
+      silent: false,
+      gracefulShutdown: false,
+    });
+    // Nested listener options stay ignored.
+    expect(options.node).toStrictEqual({ http2: false });
+    expect(options).not.toHaveProperty("entryOptions");
+  });
+
+  it("prefers `listen`, then the entry over `PORT`/`HOST`", () => {
+    const env = { PORT: "0", HOST: "::1" };
+    expect(resolveOptions({ entryOptions: true }, env)).toMatchObject({
+      port: 8080,
+      hostname: "127.0.0.1",
+    });
+    // Only the env sets them (`HOST` is read by srvx).
+    expect(
+      resolveOptions({ entryOptions: true }, env, { port: undefined, hostname: undefined }),
+    ).toMatchObject({ port: "0", hostname: undefined });
+    const tls = { cert: "cert", key: "key" };
+    expect(
+      resolveOptions(
+        { entryOptions: true, port: 0, hostname: "localhost", tls, silent: true },
+        env,
+      ),
+    ).toMatchObject({ port: 0, hostname: "localhost", protocol: undefined, tls, silent: true });
+    expect(resolveOptions({ entryOptions: true }, {}, { port: 0 }).port).toBe(0);
+  });
+
+  it("treats empty values as unset", () => {
+    const listen = { entryOptions: true, port: "", hostname: "", tls: {} };
+    expect(resolveOptions(listen)).toMatchObject({
+      port: 8080,
+      hostname: "127.0.0.1",
+      tls: entry.tls,
+      protocol: "http",
+    });
+    const options = resolveOptions(
+      listen,
+      { PORT: "4000", HOST: "::1" },
+      { port: "", hostname: "", node: undefined },
+    );
+    // `hostname` and `node.host` unset: srvx reads `HOST`.
+    expect(options).toMatchObject({ port: "4000", hostname: undefined });
+    expect(options.node).toBeUndefined();
+  });
+
+  it("binds all interfaces with `hostname: true`, ignoring the entry's", () => {
+    const options = resolveOptions({ entryOptions: true, hostname: true }, { HOST: "::1" });
+    expect(options.hostname).toBeUndefined();
+    expect(options.node).toStrictEqual({ http2: false, host: undefined });
+  });
+
+  it("ignores the entry's options by default, and without `listen`", () => {
+    const options = resolveOptions({});
+    expect(options).toMatchObject({
+      port: 3000,
+      hostname: undefined,
+      protocol: undefined,
+      tls: undefined,
+      silent: true,
+    });
+    expect(options.node).toStrictEqual({});
+    expect(resolveOptions()).toMatchObject({ port: 0, hostname: "127.0.0.1", silent: true });
   });
 });
 
@@ -426,6 +612,33 @@ describe("listen on runners without a worker server", () => {
     });
   });
 });
+
+/** Run `fn` with env vars set (`undefined`: unset), restored once it settles. */
+function withEnv<T>(env: Record<string, string | undefined>, fn: () => T): T {
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  const apply = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  };
+  apply(env);
+  let result: T;
+  try {
+    result = fn();
+  } catch (error) {
+    apply(previous);
+    throw error;
+  }
+  if (result instanceof Promise) {
+    return result.finally(() => apply(previous)) as T;
+  }
+  apply(previous);
+  return result;
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

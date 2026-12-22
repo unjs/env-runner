@@ -53,7 +53,8 @@ export const PREWARM_DATA_KEY = "__envRunnerPrewarm";
 
 /**
  * Worker-owned srvx options: the worker listens on a random loopback port
- * behind the proxy, or on the runner's `listen` address.
+ * behind the proxy, or on the runner's `listen` address (which falls back to
+ * the entry's with `listen.entryOptions`).
  */
 export const RESERVED_SERVER_OPTIONS = [
   "port",
@@ -70,7 +71,7 @@ export const RESERVED_SERVER_OPTIONS = [
  * these would bypass {@link RESERVED_SERVER_OPTIONS}. `node.http2` needs TLS.
  */
 export const RESERVED_RUNTIME_OPTIONS = {
-  node: ["port", "host", "path", "http2", "cert", "key", "passphrase"],
+  node: ["port", "host", "path", "fd", "handle", "http2", "cert", "key", "passphrase"],
   bun: ["port", "hostname", "unix", "tls"],
   deno: ["port", "hostname", "path", "cert", "key"],
 } as const satisfies Record<"node" | "bun" | "deno", readonly string[]>;
@@ -108,6 +109,13 @@ export function toServerOptions(
       options[runtime] = runtimeOptions;
     }
   }
+  if (listen?.entryOptions) {
+    listen = withEntryListenOptions(entry, listen);
+    // `true` is srvx's default with TLS, and throws without it.
+    if (entry.node?.http2 === false) {
+      options.node = { ...options.node, http2: false };
+    }
+  }
   if (clientIPToken) {
     // First, so the entry's middleware sees the client IP.
     options.middleware = [clientIPMiddleware(clientIPToken), ...(options.middleware || [])];
@@ -115,7 +123,11 @@ export function toServerOptions(
   // The host owns signals (`shutdown()`), also with a public listener.
   if (listen) {
     // `reusePort` isn't worker-owned: the entry's applies unless `listen` sets it.
-    const { port, hostname, protocol, tls, reusePort = options.reusePort, silent = true } = listen;
+    const { protocol, tls, reusePort = options.reusePort, silent = true } = listen;
+    // Empty env vars (`PORT=`) count as unset: srvx throws for an empty port,
+    // and Deno for an empty hostname.
+    const port = _emptyAsUnset(listen.port) ?? (process.env.PORT || 3000);
+    const hostname = (listen.hostname ?? process.env.HOST) === "" ? true : listen.hostname;
     return {
       ...options,
       // `hostname: true`: all interfaces, also when `HOST` is set. srvx falls
@@ -150,6 +162,29 @@ export function toServerOptions(
     silent: true,
     gracefulShutdown: false,
   };
+}
+
+/**
+ * `listen.entryOptions`: `listen`, then the entry's options (then `PORT`/`HOST`,
+ * which are less explicit).
+ */
+function withEntryListenOptions(entry: AppEntry, listen: ListenOptions): ListenOptions {
+  // Without a `cert` and `key` (unset CLI flags), it doesn't hide the entry's.
+  const tls = listen.tls?.cert || listen.tls?.key ? listen.tls : undefined;
+  return {
+    ...listen,
+    port: _emptyAsUnset(listen.port) ?? _emptyAsUnset(entry.port),
+    hostname: _emptyAsUnset(listen.hostname) ?? _emptyAsUnset(entry.hostname),
+    // The entry's `protocol` belongs to its own `tls`: `http` would turn off
+    // the `tls` of `listen`.
+    protocol: listen.protocol ?? (tls ? undefined : entry.protocol),
+    tls: tls ?? entry.tls,
+    silent: listen.silent ?? entry.silent,
+  };
+}
+
+function _emptyAsUnset<T>(value: T): T | undefined {
+  return value === "" ? undefined : value;
 }
 
 /**
