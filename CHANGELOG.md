@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.3.14
+
+[compare changes](https://github.com/unjs/env-runner/compare/v0.3.13...v0.3.14)
+
+### 🚀 Enhancements
+
+- `listen.entryOptions` to fall back to the entry's listener options ([#124](https://github.com/unjs/env-runner/pull/124))
+
+### ❤️ Contributors
+
+- Pi0x <x@pi0.io>
+
 ## v0.3.13
 
 [compare changes](https://github.com/unjs/env-runner/compare/v0.3.12...v0.3.13)
