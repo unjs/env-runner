@@ -318,6 +318,7 @@ const start = () =>
         // tls: { cert: "./cert.pem", key: "./key.pem" }, // PEM contents or paths: HTTPS
         // reusePort: true,
         // silent: false, // print the listening address from the worker
+        // entryOptions: true, // use the entry's own `port`, `hostname`, `tls`, ... for the unset ones
       },
     }),
   );
@@ -333,7 +334,21 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 ```
 
-The options are the srvx ones of the same names (the entry's own listener options stay ignored; its `reusePort` applies unless `listen` sets it). An unset `hostname` falls back to the `HOST` env var; `hostname: true` listens on all interfaces even when `HOST` is set (for a `--host` flag without a value), with the runtime's own default (`::` on Node.js when IPv6 is available, else `0.0.0.0`). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
+The options are the srvx ones of the same names (the entry's own listener options stay ignored without `entryOptions`; its `reusePort` applies unless `listen` sets it). An unset `hostname` falls back to the `HOST` env var; `hostname: true` listens on all interfaces even when `HOST` is set (for a `--host` flag without a value), with the runtime's own default (`::` on Node.js when IPv6 is available, else `0.0.0.0`). `address` is where the host reaches the worker: a wildcard hostname is reported as loopback (`127.0.0.1` or `::1`), and `protocol` is `"https"` with `tls`. `runner.fetch()` and `runner.upgrade()` keep working for internal requests (over HTTPS without verifying the certificate, which is for the public hostname). A failure to listen (e.g. the port is taken) closes the runner with the error as cause. The worker never handles signals itself: shut it down from the host with `shutdown()`.
+
+With `entryOptions: true`, the listener options the entry exports apply where nothing else sets them, so a computed `port` works without evaluating the entry in the host:
+
+```ts
+// server.ts
+export default { port: Number(process.env.APP_PORT) || 8080, fetch: () => new Response("ok") };
+```
+
+- `port`: `listen.port`, then `PORT`, then the entry's, then 3000. `0` (a free port) counts as set
+- `hostname`: `listen.hostname` (`true` included), then `HOST`, then the entry's, then all interfaces
+- `tls`, `protocol`, `silent`: `listen`'s, then the entry's (its `protocol` is ignored when `listen.tls` is set). `node.http2: false` of the entry applies too
+- Unix sockets (`node.path`, `bun.unix`, `deno.path`) and the other listener options nested in `node`/`bun`/`deno` stay ignored
+
+They are read once at start: `reloadModule()` doesn't move the server, a new runner does. Read the resulting address from `runner.address` (or `onReady`). Without `listen`, the entry never changes where the worker listens.
 
 `SelfEnvRunner` starts the server in the host process instead, with the same options: no worker startup and no round trips (to the worker, or for plugin hooks). The entry's srvx options (`middleware`, `plugins`, `error`, `trustProxy`, ...) then also apply to `runner.fetch()`, which calls the server's handler directly, and `reloadModule()` swaps the `fetch` it serves (as on the other runners, the other options are read once at start). `shutdown()` stops accepting connections and waits for in-flight requests (for half the timeout at most) before `ipc.onClose`; `close()` also drops open connections, WebSockets included.
 
@@ -1253,7 +1268,7 @@ The built-in worker automatically:
 
 The worker server sees the runner proxy's loopback socket, so `runner.fetch()` passes on the client IP of a srvx request (its `request.ip`, as `RunnerManager`, `EnvServer` and frameworks using srvx give it) and the worker sets `request.ip` to it, before the entry's middleware runs. The IP travels in an `x-env-runner-client-ip` header with a per-runner token: the worker removes the header from every request and ignores one without its runner's token, so a client can't set `request.ip`. `x-forwarded-for` is left as the client sent it. Miniflare sets `cf-connecting-ip` instead; the Vercel and Netlify runners also use the client IP when the request has no `x-forwarded-for` / `x-real-ip`.
 
-Every other [srvx `ServerOptions`](https://srvx.h3.dev/guide/options) key exported by the entry (`error`, `maxRequestBodySize`, `trustProxy`, `reusePort`, the runtime-specific `node` / `bun` / `deno` objects, ...) is forwarded to `serve()` unchanged, so one `server.ts` can carry the same options in dev and production. The listener options are owned by the worker, which sits behind the runner's proxy (or listens where the runner's `listen` option says), and are ignored if set: `port`, `hostname`, `protocol`, `tls`, `silent`, `manual` and `gracefulShutdown` — as well as their equivalents nested in `node` (`port`, `host`, `path`, `cert`, `key`, `passphrase`, and `http2`, which srvx only supports with TLS), `bun` (`port`, `hostname`, `unix`, `tls`) and `deno` (`port`, `hostname`, `path`, `cert`, `key`). Behind the runner's proxy, Bun's idle timeout is disabled (`bun.idleTimeout: 0`) unless the entry sets one, so slow responses (such as a cold SSR render) aren't closed after Bun's default 10 seconds, and so is Node's keep-alive timeout (`node.keepAliveTimeout: 0`), so the worker never closes an idle connection the host is about to reuse (the host's connection pool closes idle connections instead); with `listen`, the runtime defaults apply. Custom workers can reuse the same logic via the exported `toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY])` helper (the second argument is the runner's `listen` option, the third its client IP token).
+Every other [srvx `ServerOptions`](https://srvx.h3.dev/guide/options) key exported by the entry (`error`, `maxRequestBodySize`, `trustProxy`, `reusePort`, the runtime-specific `node` / `bun` / `deno` objects, ...) is forwarded to `serve()` unchanged, so one `server.ts` can carry the same options in dev and production. The listener options are owned by the worker, which sits behind the runner's proxy (or listens where the runner's `listen` option says), and are ignored if set (unless [`listen.entryOptions`](#public-listener-listen) is on): `port`, `hostname`, `protocol`, `tls`, `silent`, `manual` and `gracefulShutdown` — as well as their equivalents nested in `node` (`port`, `host`, `path`, `cert`, `key`, `passphrase`, and `http2`, which srvx only supports with TLS), `bun` (`port`, `hostname`, `unix`, `tls`) and `deno` (`port`, `hostname`, `path`, `cert`, `key`). Behind the runner's proxy, Bun's idle timeout is disabled (`bun.idleTimeout: 0`) unless the entry sets one, so slow responses (such as a cold SSR render) aren't closed after Bun's default 10 seconds, and so is Node's keep-alive timeout (`node.keepAliveTimeout: 0`), so the worker never closes an idle connection the host is about to reuse (the host's connection pool closes idle connections instead); with `listen`, the runtime defaults apply. Custom workers can reuse the same logic via the exported `toServerOptions(entry, data[LISTEN_DATA_KEY], data[CLIENT_IP_DATA_KEY])` helper (the second argument is the runner's `listen` option, the third its client IP token).
 
 For advanced use cases, you can provide a custom worker entry:
 

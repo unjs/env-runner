@@ -53,7 +53,8 @@ export const PREWARM_DATA_KEY = "__envRunnerPrewarm";
 
 /**
  * Worker-owned srvx options: the worker listens on a random loopback port
- * behind the proxy, or on the runner's `listen` address.
+ * behind the proxy, or on the runner's `listen` address (which falls back to
+ * the entry's with `listen.entryOptions`).
  */
 export const RESERVED_SERVER_OPTIONS = [
   "port",
@@ -108,6 +109,13 @@ export function toServerOptions(
       options[runtime] = runtimeOptions;
     }
   }
+  if (listen?.entryOptions) {
+    listen = withEntryListenOptions(entry, listen);
+    // `true` is srvx's default with TLS, and throws without it.
+    if (entry.node?.http2 === false) {
+      options.node = { ...options.node, http2: false };
+    }
+  }
   if (clientIPToken) {
     // First, so the entry's middleware sees the client IP.
     options.middleware = [clientIPMiddleware(clientIPToken), ...(options.middleware || [])];
@@ -149,6 +157,23 @@ export function toServerOptions(
     hostname: "127.0.0.1",
     silent: true,
     gracefulShutdown: false,
+  };
+}
+
+/**
+ * `listen.entryOptions`: `listen`, then `PORT`/`HOST`, then the entry's options
+ * (srvx itself reads the env vars last).
+ */
+function withEntryListenOptions(entry: AppEntry, listen: ListenOptions): ListenOptions {
+  return {
+    ...listen,
+    port: listen.port ?? process.env.PORT ?? entry.port,
+    hostname: listen.hostname ?? process.env.HOST ?? entry.hostname,
+    // The entry's `protocol` belongs to its own `tls`: `http` would turn off
+    // the `tls` of `listen`.
+    protocol: listen.protocol ?? (listen.tls ? undefined : entry.protocol),
+    tls: listen.tls ?? entry.tls,
+    silent: listen.silent ?? entry.silent,
   };
 }
 
