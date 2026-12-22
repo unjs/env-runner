@@ -71,7 +71,7 @@ export const RESERVED_SERVER_OPTIONS = [
  * these would bypass {@link RESERVED_SERVER_OPTIONS}. `node.http2` needs TLS.
  */
 export const RESERVED_RUNTIME_OPTIONS = {
-  node: ["port", "host", "path", "http2", "cert", "key", "passphrase"],
+  node: ["port", "host", "path", "fd", "handle", "http2", "cert", "key", "passphrase"],
   bun: ["port", "hostname", "unix", "tls"],
   deno: ["port", "hostname", "path", "cert", "key"],
 } as const satisfies Record<"node" | "bun" | "deno", readonly string[]>;
@@ -127,7 +127,7 @@ export function toServerOptions(
     // Empty env vars (`PORT=`) count as unset: srvx throws for an empty port,
     // and Deno for an empty hostname.
     const port = _emptyAsUnset(listen.port) ?? (process.env.PORT || 3000);
-    const hostname = listen.hostname ?? (process.env.HOST === "" ? true : undefined);
+    const hostname = (listen.hostname ?? process.env.HOST) === "" ? true : listen.hostname;
     return {
       ...options,
       // `hostname: true`: all interfaces, also when `HOST` is set. srvx falls
@@ -169,14 +169,16 @@ export function toServerOptions(
  * which are less explicit).
  */
 function withEntryListenOptions(entry: AppEntry, listen: ListenOptions): ListenOptions {
+  // Without a `cert` and `key` (unset CLI flags), it doesn't hide the entry's.
+  const tls = listen.tls?.cert || listen.tls?.key ? listen.tls : undefined;
   return {
     ...listen,
-    port: _emptyAsUnset(listen.port) ?? entry.port,
-    hostname: listen.hostname ?? entry.hostname,
+    port: _emptyAsUnset(listen.port) ?? _emptyAsUnset(entry.port),
+    hostname: _emptyAsUnset(listen.hostname) ?? _emptyAsUnset(entry.hostname),
     // The entry's `protocol` belongs to its own `tls`: `http` would turn off
     // the `tls` of `listen`.
-    protocol: listen.protocol ?? (listen.tls ? undefined : entry.protocol),
-    tls: listen.tls ?? entry.tls,
+    protocol: listen.protocol ?? (tls ? undefined : entry.protocol),
+    tls: tls ?? entry.tls,
     silent: listen.silent ?? entry.silent,
   };
 }

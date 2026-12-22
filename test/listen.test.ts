@@ -145,12 +145,29 @@ for (const { name, create, skip } of runners) {
       expect(await (await fetch(`http://localhost:${port}/`)).text()).toBe("ok");
     });
 
-    it("listens on all interfaces with an empty `HOST`", async () => {
+    it("starts with an empty `HOST`, and with an empty entry `hostname`", async () => {
       await withEnv({ HOST: "" }, async () => {
-        runner = create({ name: "listen-empty", data: { entry: appEntry }, listen: { port: 0 } });
-        await runner!.waitForReady();
+        const dir = mkdtempSync(join(tmpdir(), "env-runner-empty-host-"));
+        onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+        const emptyEntry = join(dir, "app.mjs");
+        writeFileSync(
+          emptyEntry,
+          `export default { hostname: "", fetch: () => new Response("ok") };`,
+        );
+        for (const [entry, entryOptions] of [
+          [appEntry, false],
+          [emptyEntry, true],
+        ] as const) {
+          await runner?.close();
+          runner = create({
+            name: "listen-empty",
+            data: { entry },
+            listen: { port: 0, entryOptions },
+          });
+          await runner!.waitForReady();
+          expect(await (await runner!.fetch("/")).text()).toBe("ok");
+        }
       });
-      expect(await (await fetch(`http://127.0.0.1:${runner!.address!.port}/`)).text()).toBe("ok");
     });
 
     it("listens on all interfaces with `hostname: true`, also when `HOST` is set", async () => {
@@ -205,11 +222,6 @@ for (const { name, create, skip } of runners) {
       });
       expect(await (await fetch(`http://127.0.0.1:${entryPort}/`)).text()).toBe("ok");
       expect((await start({ entryOptions: true }, { PORT: String(envPort) })).port).toBe(entryPort);
-      // Empty env vars count as unset.
-      expect(await start({ entryOptions: true }, { PORT: "", HOST: "" })).toMatchObject({
-        host: "127.0.0.1",
-        port: entryPort,
-      });
       const { port } = await start({ entryOptions: true, port: 0 }, { PORT: String(envPort) });
       expect([0, entryPort, envPort]).not.toContain(port);
       expect((await start({}, { PORT: String(envPort) })).port).toBe(envPort);
@@ -385,6 +397,30 @@ describe("toServerOptions() with listen", () => {
     });
   });
 
+  it("binds all interfaces with an empty `HOST` or `hostname`", () => {
+    const allInterfaces = { hostname: undefined, node: { host: undefined } };
+    withEnv({ HOST: "" }, () => {
+      const options = toServerOptions({ fetch }, { port: 0 });
+      expect(options).toMatchObject(allInterfaces);
+      expect(options.node).toHaveProperty("host");
+      expect(toServerOptions({ fetch }, { port: 0, hostname: "::1" }).hostname).toBe("::1");
+    });
+    withEnv({ HOST: "127.0.0.1" }, () => {
+      const options = toServerOptions({ fetch }, { port: 0, hostname: "" });
+      expect(options).toMatchObject(allInterfaces);
+      expect(options.node).toHaveProperty("host");
+    });
+  });
+
+  it("ignores the entry's `node.fd` and `node.handle`", () => {
+    const node = { fd: 3, handle: {}, ipv6Only: true } as any;
+    expect(toServerOptions({ fetch, node }, { port: 0 }).node).toStrictEqual({ ipv6Only: true });
+    expect(toServerOptions({ fetch, node }).node).toStrictEqual({
+      ipv6Only: true,
+      keepAliveTimeout: 0,
+    });
+  });
+
   it("keeps the entry's `reusePort` unless listen sets it", () => {
     expect(toServerOptions({ fetch, reusePort: true }, { port: 3000 }).reusePort).toBe(true);
     expect(
@@ -446,6 +482,24 @@ describe("toServerOptions() with listen.entryOptions", () => {
       ),
     ).toMatchObject({ port: 0, hostname: "localhost", protocol: undefined, tls, silent: true });
     expect(resolveOptions({ entryOptions: true }, {}, { port: 0 }).port).toBe(0);
+  });
+
+  it("treats empty values as unset", () => {
+    const listen = { entryOptions: true, port: "", hostname: "", tls: {} };
+    expect(resolveOptions(listen)).toMatchObject({
+      port: 8080,
+      hostname: "127.0.0.1",
+      tls: entry.tls,
+      protocol: "http",
+    });
+    const options = resolveOptions(
+      listen,
+      { PORT: "4000", HOST: "::1" },
+      { port: "", hostname: "", node: undefined },
+    );
+    // `hostname` and `node.host` unset: srvx reads `HOST`.
+    expect(options).toMatchObject({ port: "4000", hostname: undefined });
+    expect(options.node).toBeUndefined();
   });
 
   it("binds all interfaces with `hostname: true`, ignoring the entry's", () => {
