@@ -26,6 +26,10 @@ export default {
       return new Response("logged");
     }
 
+    if (url.pathname === "/large-header") {
+      return new Response("ok", { headers: { "x-large": "x".repeat(64 * 1024) } });
+    }
+
     return new Response("ok");
   },
   ipc: {
