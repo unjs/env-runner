@@ -17,6 +17,11 @@ export default {
       });
     }
 
+    if (url.pathname === "/large-header") {
+      const size = Number(url.searchParams.get("size"));
+      return new Response("ok", { headers: { "x-large": "a".repeat(size) } });
+    }
+
     if (url.pathname === "/log") {
       const marker = url.searchParams.get("marker");
       console.log(`stdout:${marker}`);

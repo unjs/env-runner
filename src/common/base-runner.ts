@@ -199,7 +199,7 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
       return await (this._address.protocol === "https"
         ? proxyFetch(_httpsTarget(this._address), request, init, {
             ...FETCH_OPTIONS,
-            ssl: UNVERIFIED_TLS,
+            ssl: { ...FETCH_OPTIONS.ssl, ...UNVERIFIED_TLS },
           })
         : proxyFetch(this._address, request, init, FETCH_OPTIONS));
     } catch (error) {
@@ -770,11 +770,20 @@ export abstract class BaseEnvRunner implements EnvRunner, AsyncDisposable {
 // address the host connects to.
 const UNVERIFIED_TLS = { rejectUnauthorized: false };
 
-// On Node, the worker's response body stays a Node.js stream (srvx's
-// `FastResponse` pipes it as-is) instead of round-tripping through a web stream.
-// Bun/Deno's `FastResponse` is the native `Response`, which keeps the default.
-const FETCH_OPTIONS: ProxyFetchOptions | undefined =
-  "Bun" in globalThis || "Deno" in globalThis ? undefined : { Response: FastResponse };
+// Node's default (16 KiB) rejected worker responses with large headers
+// (nitrojs/nitro#5337). The worker runs the user's own code, so this only has
+// to bound a runaway response.
+const MAX_RESPONSE_HEADER_SIZE = 1024 * 1024;
+
+const FETCH_OPTIONS: ProxyFetchOptions = {
+  // httpxy has no `maxHeaderSize` option, but assigns `ssl` to the
+  // `http.request()` options, for plain http too.
+  ssl: { maxHeaderSize: MAX_RESPONSE_HEADER_SIZE },
+  // On Node, the worker's response body stays a Node.js stream (srvx's
+  // `FastResponse` pipes it as-is) instead of round-tripping through a web stream.
+  // Bun/Deno's `FastResponse` is the native `Response`, which keeps the default.
+  ...("Bun" in globalThis || "Deno" in globalThis ? undefined : { Response: FastResponse }),
+};
 
 // Bun's `node:http` client rejects with `EPIPE` instead of returning the
 // response when the worker answers a streamed request body early over a unix

@@ -264,6 +264,8 @@ for (const { name, create, skip } of runners) {
       });
       expect(body).toBe("ok");
       expect(await (await runner.fetch("/")).text()).toBe("ok");
+      const large = await runner.fetch("/large-header?size=20000");
+      expect(large.headers.get("x-large")).toHaveLength(20_000);
     });
 
     it("closes with the listen error when the port is taken", async () => {

@@ -170,6 +170,19 @@ for (const runnerDef of runners) {
       expect(await res.text()).toBe("ok");
     });
 
+    // Node's `http.request()` rejects over 16 KiB of response headers by default
+    // (nitrojs/nitro#5337). Miniflare's own client has the same limit.
+    it.skipIf(name === "MiniflareEnvRunner")("fetches a response with large headers", async () => {
+      runner = create(opts("test-large-header"));
+      await waitForReady(runner);
+
+      const size = 512 * 1024;
+      const res = await runner.fetch(`http://localhost/large-header?size=${size}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-large")).toHaveLength(size);
+      expect(await res.text()).toBe("ok");
+    });
+
     it("fetches with POST body", async () => {
       runner = create(opts("test-post"));
       await waitForReady(runner);
