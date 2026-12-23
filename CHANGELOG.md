@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.3.15
+
+[compare changes](https://github.com/unjs/env-runner/compare/v0.3.14...v0.3.15)
+
+### 🩹 Fixes
+
+- Allow worker response headers over 16 KiB ([#125](https://github.com/unjs/env-runner/pull/125))
+
+### ❤️ Contributors
+
+- DOR ([@dor-sr](https://github.com/dor-sr))
+
 ## v0.3.14
 
 [compare changes](https://github.com/unjs/env-runner/compare/v0.3.13...v0.3.14)
