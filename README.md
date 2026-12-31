@@ -40,6 +40,7 @@ npx env-runner app.ts
 | `--port <port>`   | Port to listen on                                                                                 | `3000`         |
 | `--host <host>`   | Host to bind to                                                                                   | `localhost`    |
 | `-w, --watch`     | Watch entry file for changes and auto-reload                                                      |                |
+| `-h, --help`      | Show the help message                                                                             |                |
 
 `--runner miniflare` needs `miniflare` installed in your project — the runner imports it optionally when no module is passed.
 
