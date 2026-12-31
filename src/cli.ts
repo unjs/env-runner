@@ -11,7 +11,7 @@ const { values, positionals } = parseArgs({
     port: { type: "string" },
     host: { type: "string" },
     watch: { type: "boolean", short: "w" },
-    help: { type: "boolean" },
+    help: { type: "boolean", short: "h" },
   },
 });
 
